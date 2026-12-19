@@ -58,15 +58,13 @@ public sealed partial class ReaderPage : Page
         public required Button FollowButton { get; init; }
         public required TextBlock TopMetaText { get; init; }
         public required StackPanel BodyHost { get; init; }
-        public required Button CardUpvoteButton { get; init; }
-        public required Button CardHeartButton { get; init; }
-        public required Button CardBookmarkButton { get; init; }
         public ImageSource? AuthorAvatarImage { get; set; }
     }
 
     private readonly IZhihuClient _client;
     private readonly AppSettingsService _settings;
     private readonly LocalBookmarkService _bookmarks;
+    private readonly LocalHistoryService _history;
     private readonly NativeZhihuDocumentRenderer _renderer;
     private readonly List<StreamCardEntry> _streamEntries = [];
     private readonly HashSet<string> _renderedAnswerIds = new(StringComparer.Ordinal);
@@ -88,11 +86,13 @@ public sealed partial class ReaderPage : Page
     private bool _suppressSortSelection;
     private bool _inlineCommentsCollapsed;
     private bool _inlineCommentsPinnedToQuestion;
+    private bool _dockAuthorVisible;
     private LayoutTier _layoutTier = LayoutTier.Narrow;
     private bool _loaded;
     private bool _pendingLoad;
     private Storyboard? _commentsStoryboard;
     private Storyboard? _sideAuthorStoryboard;
+    private Storyboard? _dockAuthorStoryboard;
     private Control? _commentsPreviousFocus;
     private Microsoft.UI.Dispatching.DispatcherQueueTimer? _authorHoverTimer;
     private Microsoft.UI.Dispatching.DispatcherQueueTimer? _inlineCommentsSyncTimer;
@@ -108,6 +108,7 @@ public sealed partial class ReaderPage : Page
         _client = App.Services.GetRequiredService<IZhihuClient>();
         _settings = App.Services.GetRequiredService<AppSettingsService>();
         _bookmarks = App.Services.GetRequiredService<LocalBookmarkService>();
+        _history = App.Services.GetRequiredService<LocalHistoryService>();
         _renderer = App.Services.GetRequiredService<NativeZhihuDocumentRenderer>();
         CommentsPane.CloseRequested += (_, _) => CloseComments();
         InlineCommentsPane.SetEmbeddedMode(true);
@@ -213,6 +214,7 @@ public sealed partial class ReaderPage : Page
         CloseComments();
         InlineCommentsPane.Clear();
         HideNotice();
+        ResetDockAuthorImmediate();
         _activeEntry = null;
         _questionDetail = null;
         _questionDetailExpanded = false;
@@ -234,12 +236,13 @@ public sealed partial class ReaderPage : Page
         QuestionDetailHost.Children.Clear();
         QuestionDetailBox.Visibility = Visibility.Collapsed;
         QuestionDetailToggleButton.Visibility = Visibility.Collapsed;
+        QuestionDetailClip.MaxHeight = 160;
         QuestionStatsText.Visibility = Visibility.Collapsed;
         AnswerStreamHeader.Visibility = Visibility.Collapsed;
         ActiveAuthorCard.Visibility = Visibility.Collapsed;
-        AllAnswersLabel.Text = "查看全部回答";
+        AllAnswersLabel.Text = "全部回答";
         ErrorPlaceholder.Visibility = Visibility.Collapsed;
-        FloatingActionBar.Visibility = Visibility.Collapsed;
+        FloatingDock.Visibility = Visibility.Collapsed;
         UpdateQuestionActionButtons();
 
         if (!string.IsNullOrWhiteSpace(_request.InitialTitle) && HasQuestionContext)
@@ -265,7 +268,9 @@ public sealed partial class ReaderPage : Page
             QuestionContextHeader.Visibility = HasQuestionContext ? Visibility.Visible : Visibility.Collapsed;
             QuestionTitleText.Text = first.QuestionTitle;
 
-            AppendStreamContent(FromAnswer(first), token);
+            var firstContent = FromAnswer(first);
+            AppendStreamContent(firstContent, token);
+            RecordHistory(firstContent);
             for (var i = 0; i < preloaded.Count; i++)
             {
                 if (i == startIndex) continue;
@@ -274,7 +279,7 @@ public sealed partial class ReaderPage : Page
 
             SetActiveEntry(_streamEntries.FirstOrDefault(), immediateCommentsSync: true);
             UpdateQuestionHeaderState();
-            FloatingActionBar.Visibility = _activeEntry is not null ? Visibility.Visible : Visibility.Collapsed;
+            FloatingDock.Visibility = _activeEntry is not null ? Visibility.Visible : Visibility.Collapsed;
             UpdateResponsiveLayout();
             ReaderScroll.ChangeView(null, 0, null, disableAnimation: true);
 
@@ -295,7 +300,9 @@ public sealed partial class ReaderPage : Page
                     _questionId = "";
                     _answersIsEnd = true;
                     QuestionContextHeader.Visibility = Visibility.Collapsed;
-                    AppendStreamContent(FromArticle(article), token);
+                    var articleContent = FromArticle(article);
+                    AppendStreamContent(articleContent, token);
+                    RecordHistory(articleContent);
                     SetActiveEntry(_streamEntries.FirstOrDefault(), immediateCommentsSync: true);
                     break;
 
@@ -313,7 +320,9 @@ public sealed partial class ReaderPage : Page
                             ? (_request.InitialTitle ?? "")
                             : answer.QuestionTitle;
                     }
-                    AppendStreamContent(FromAnswer(answer), token);
+                    var answerContent = FromAnswer(answer);
+                    AppendStreamContent(answerContent, token);
+                    RecordHistory(answerContent);
                     SetActiveEntry(_streamEntries.FirstOrDefault(), immediateCommentsSync: true);
                     UpdateQuestionHeaderState();
                     if (!string.IsNullOrWhiteSpace(_questionId))
@@ -325,7 +334,11 @@ public sealed partial class ReaderPage : Page
                     QuestionContextHeader.Visibility = Visibility.Visible;
                     await LoadQuestionContextAsync(_questionId, token);
                     token.ThrowIfCancellationRequested();
-                    SetActiveEntry(_streamEntries.FirstOrDefault(), immediateCommentsSync: true);
+                    if (_streamEntries.FirstOrDefault() is { } firstEntry)
+                    {
+                        RecordHistory(firstEntry.Content);
+                        SetActiveEntry(firstEntry, immediateCommentsSync: true);
+                    }
                     break;
 
                 default:
@@ -334,7 +347,7 @@ public sealed partial class ReaderPage : Page
 
             if (_streamEntries.Count > 0)
             {
-                FloatingActionBar.Visibility = Visibility.Visible;
+                FloatingDock.Visibility = Visibility.Visible;
                 UpdateDockState();
                 UpdateResponsiveLayout();
                 ReaderScroll.ChangeView(null, 0, null, disableAnimation: true);
@@ -377,6 +390,7 @@ public sealed partial class ReaderPage : Page
 
         CloseComments();
         InlineCommentsPane.Clear();
+        ResetDockAuthorImmediate();
         _inlineCommentsPinnedToQuestion = false;
         _streamEntries.Clear();
         _renderedAnswerIds.Clear();
@@ -396,7 +410,7 @@ public sealed partial class ReaderPage : Page
             token.ThrowIfCancellationRequested();
             AppendAnswerPage(page, token);
             SetActiveEntry(_streamEntries.FirstOrDefault(), immediateCommentsSync: true);
-            FloatingActionBar.Visibility = _activeEntry is not null ? Visibility.Visible : Visibility.Collapsed;
+            FloatingDock.Visibility = _activeEntry is not null ? Visibility.Visible : Visibility.Collapsed;
             UpdateQuestionHeaderState();
             UpdateResponsiveLayout();
             ReaderScroll.ChangeView(null, 0, null, disableAnimation: true);
@@ -456,7 +470,7 @@ public sealed partial class ReaderPage : Page
             if (_activeEntry is null && _streamEntries.Count > 0)
             {
                 SetActiveEntry(_streamEntries[0], immediateCommentsSync: true);
-                FloatingActionBar.Visibility = Visibility.Visible;
+                FloatingDock.Visibility = Visibility.Visible;
             }
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested) { }
@@ -528,7 +542,11 @@ public sealed partial class ReaderPage : Page
 
     private void AppendStreamContent(ReaderContent content, CancellationToken token)
     {
-        if (content.Kind == ZhihuContentKind.Answer && !_renderedAnswerIds.Add(content.Id)) return;
+        if (!string.IsNullOrWhiteSpace(content.Id))
+        {
+            var dedupeKey = $"{content.Kind}:{content.Id}";
+            if (!_renderedAnswerIds.Add(dedupeKey)) return;
+        }
 
         var compactPaper = ActualWidth > 0 && ActualWidth < 700;
         var bodyStack = new StackPanel { Spacing = 14 };
@@ -546,7 +564,7 @@ public sealed partial class ReaderPage : Page
             });
         }
 
-        // Author bar (40x40 avatar + name + headline + tactile follow button)
+        // Author bar (40x40 avatar + name + headline + Fluent follow button)
         var authorBar = new Grid { ColumnSpacing = 12 };
         authorBar.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         authorBar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -588,7 +606,7 @@ public sealed partial class ReaderPage : Page
             Content = authorIdentityRow,
             Style = ResourceStyle("FluentSubtleButtonStyle"),
             Padding = new Thickness(4, 2, 8, 2),
-            CornerRadius = new CornerRadius(8),
+            CornerRadius = new CornerRadius(4),
             HorizontalAlignment = HorizontalAlignment.Left,
             HorizontalContentAlignment = HorizontalAlignment.Left
         };
@@ -607,10 +625,10 @@ public sealed partial class ReaderPage : Page
         authorBar.Children.Add(followButton);
         bodyStack.Children.Add(authorBar);
 
-        // Top metadata strip (vote count + publish time + edit time + IP location)
+        // Top vote count line ONLY ("N 人赞同了该回答")
         var topMetaText = new TextBlock
         {
-            Text = BuildTopMetadataText(content),
+            Text = BuildTopVoteMetaText(content),
             Style = ResourceStyle("FeedMetadataTextStyle"),
             FontSize = 12,
             Margin = new Thickness(2, -4, 0, 0)
@@ -630,50 +648,23 @@ public sealed partial class ReaderPage : Page
         RenderContentDocument(documentHost, content);
         bodyStack.Children.Add(documentHost);
 
-        // Subtle per-card interactive action footer
-        bodyStack.Children.Add(new Border
+        // Calm bottom publish time & IP location footer ONLY (no duplicate vote/action bar!)
+        var bottomMeta = BuildBottomPublishMetaText(content);
+        if (!string.IsNullOrWhiteSpace(bottomMeta))
         {
-            Height = 1,
-            Margin = new Thickness(0, 8, 0, 0),
-            Background = ResourceBrush("DividerStrokeColorDefaultBrush"),
-            Opacity = 0.65
-        });
-
-        var cardFooterRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
-        var cardUpvoteButton = new Button
-        {
-            Style = ResourceStyle("FeedActionButtonStyle"),
-            Padding = new Thickness(10, 5, 10, 5),
-            CornerRadius = new CornerRadius(14),
-            Visibility = content.Kind == ZhihuContentKind.Answer ? Visibility.Visible : Visibility.Collapsed
-        };
-        var cardCommentsButton = CreateCompactFooterButton(
-            FluentSymbol.Comment,
-            content.CommentCount > 0 ? $"{FormatCompactCount(content.CommentCount)} 条评论" : "评论",
-            "查看评论");
-        var cardHeartButton = CreateCompactFooterButton(
-            FluentSymbol.Heart,
-            content.IsThanked ? "已喜欢" : "喜欢",
-            "喜欢",
-            filled: content.IsThanked);
-        cardHeartButton.Visibility = content.Kind == ZhihuContentKind.Answer ? Visibility.Visible : Visibility.Collapsed;
-        var isSaved = _bookmarks.Contains(ToBookmarkItem(content));
-        var cardBookmarkButton = CreateCompactFooterButton(
-            FluentSymbol.Bookmark,
-            isSaved ? "已收藏" : "收藏",
-            "收藏",
-            filled: isSaved);
-
-        if (content.Kind == ZhihuContentKind.Answer) cardFooterRow.Children.Add(cardUpvoteButton);
-        cardFooterRow.Children.Add(cardCommentsButton);
-        if (content.Kind == ZhihuContentKind.Answer) cardFooterRow.Children.Add(cardHeartButton);
-        cardFooterRow.Children.Add(cardBookmarkButton);
-        bodyStack.Children.Add(cardFooterRow);
+            bodyStack.Children.Add(new TextBlock
+            {
+                Text = bottomMeta,
+                Style = ResourceStyle("FeedMetadataTextStyle"),
+                FontSize = 12,
+                Margin = new Thickness(0, 10, 0, 0)
+            });
+        }
 
         var card = new Border
         {
             Style = ResourceStyle("FluentCardStyle"),
-            Padding = compactPaper ? new Thickness(20, 20, 20, 22) : new Thickness(28, 24, 28, 24),
+            Padding = compactPaper ? new Thickness(20, 20, 20, 22) : new Thickness(28, 24, 28, 26),
             VerticalAlignment = VerticalAlignment.Top,
             Child = bodyStack
         };
@@ -685,20 +676,11 @@ public sealed partial class ReaderPage : Page
             AuthorBar = authorBar,
             FollowButton = followButton,
             TopMetaText = topMetaText,
-            BodyHost = documentHost,
-            CardUpvoteButton = cardUpvoteButton,
-            CardHeartButton = cardHeartButton,
-            CardBookmarkButton = cardBookmarkButton
+            BodyHost = documentHost
         };
-
-        UpdateCardFooterState(entry);
 
         card.ContextFlyout = BuildCardContextFlyout(entry);
         followButton.Click += async (_, _) => await ToggleFollowAuthorAsync(entry.Content.Author.UrlToken);
-        cardUpvoteButton.Click += async (_, _) => await VoteEntryAsync(entry, ZhihuVoteType.Up);
-        cardHeartButton.Click += async (_, _) => await ThankEntryAsync(entry);
-        cardBookmarkButton.Click += (_, _) => BookmarkEntry(entry);
-        cardCommentsButton.Click += async (_, _) => await FocusEntryCommentsAsync(entry);
         authorTrigger.Click += (_, _) =>
         {
             CancelAuthorHover();
@@ -723,11 +705,27 @@ public sealed partial class ReaderPage : Page
                 entry.AuthorAvatarImage = image;
                 avatar.ProfilePicture = image;
                 if (ReferenceEquals(_activeEntry, entry))
+                {
                     SideAuthorAvatar.ProfilePicture = image;
+                    DockAuthorAvatar.ProfilePicture = image;
+                }
             }
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested) { }
         catch (Exception) { }
+    }
+
+    private void RecordHistory(ReaderContent content)
+    {
+        if (string.IsNullOrWhiteSpace(content.Id)) return;
+        try
+        {
+            _history.Record(ToBookmarkItem(content));
+        }
+        catch
+        {
+            // Best-effort local reading history recording.
+        }
     }
 
     private void SetActiveEntry(StreamCardEntry? entry, bool immediateCommentsSync = false)
@@ -735,6 +733,7 @@ public sealed partial class ReaderPage : Page
         if (ReferenceEquals(_activeEntry, entry)) return;
         var hadPrevious = _activeEntry is not null;
         _activeEntry = entry;
+        SyncDockAuthorContent();
         UpdateSideAuthorCard(entry, animate: hadPrevious && _layoutTier == LayoutTier.WideThreeCol);
         UpdateDockState();
         if (entry is not null)
@@ -742,6 +741,16 @@ public sealed partial class ReaderPage : Page
             _inlineCommentsPinnedToQuestion = false;
             ScheduleInlineCommentsSync(immediate: immediateCommentsSync);
         }
+    }
+
+    private void SyncDockAuthorContent()
+    {
+        if (_activeEntry is null) return;
+        var author = _activeEntry.Content.Author;
+        var name = string.IsNullOrWhiteSpace(author.Name) ? "知乎用户" : author.Name;
+        DockAuthorAvatar.DisplayName = name;
+        DockAuthorAvatar.ProfilePicture = _activeEntry.AuthorAvatarImage;
+        ToolTipService.SetToolTip(DockAuthorButton, name);
     }
 
     private void UpdateSideAuthorCard(StreamCardEntry? entry, bool animate)
@@ -789,7 +798,7 @@ public sealed partial class ReaderPage : Page
         }
     }
 
-    private void UpdateActiveEntryOnScroll()
+    private void UpdateActiveEntryAndDockAuthorOnScroll()
     {
         if (_streamEntries.Count == 0 || ReaderScroll.ActualHeight <= 0) return;
         var viewportHeight = ReaderScroll.ActualHeight;
@@ -817,10 +826,95 @@ public sealed partial class ReaderPage : Page
 
         if (best is not null && !ReferenceEquals(best, _activeEntry))
             SetActiveEntry(best, immediateCommentsSync: false);
+
+        if (_activeEntry is not null && _activeEntry.AuthorBar.ActualHeight > 0)
+        {
+            var authorBottom = _activeEntry.AuthorBar
+                .TransformToVisual(ReaderScroll)
+                .TransformPoint(new Windows.Foundation.Point(0, _activeEntry.AuthorBar.ActualHeight)).Y;
+            var shouldShow = authorBottom < 4;
+            if (shouldShow != _dockAuthorVisible)
+                AnimateDockAuthor(shouldShow);
+        }
+    }
+
+    private void ResetDockAuthorImmediate()
+    {
+        _dockAuthorStoryboard?.Stop();
+        _dockAuthorStoryboard = null;
+        _dockAuthorVisible = false;
+        DockAuthorHost.Opacity = 0;
+        DockAuthorTransform.TranslateY = -12;
+        DockAuthorTransform.ScaleX = 0.85;
+        DockAuthorTransform.ScaleY = 0.85;
+        DockAuthorHost.Visibility = Visibility.Collapsed;
+    }
+
+    private void AnimateDockAuthor(bool show)
+    {
+        _dockAuthorVisible = show;
+        _dockAuthorStoryboard?.Stop();
+        _dockAuthorStoryboard = null;
+
+        if (show)
+        {
+            SyncDockAuthorContent();
+            DockAuthorHost.Visibility = Visibility.Visible;
+            var sb = new Storyboard();
+            var dur = new Duration(TimeSpan.FromMilliseconds(220));
+            var ease = new CubicEase { EasingMode = EasingMode.EaseOut };
+
+            var fade = new DoubleAnimation { From = DockAuthorHost.Opacity, To = 1, Duration = dur, EasingFunction = ease };
+            Storyboard.SetTarget(fade, DockAuthorHost);
+            Storyboard.SetTargetProperty(fade, "Opacity");
+
+            var slide = new DoubleAnimation { From = -12, To = 0, Duration = dur, EasingFunction = ease };
+            Storyboard.SetTarget(slide, DockAuthorTransform);
+            Storyboard.SetTargetProperty(slide, "TranslateY");
+
+            var scaleX = new DoubleAnimation { From = 0.85, To = 1, Duration = dur, EasingFunction = ease };
+            Storyboard.SetTarget(scaleX, DockAuthorTransform);
+            Storyboard.SetTargetProperty(scaleX, "ScaleX");
+
+            var scaleY = new DoubleAnimation { From = 0.85, To = 1, Duration = dur, EasingFunction = ease };
+            Storyboard.SetTarget(scaleY, DockAuthorTransform);
+            Storyboard.SetTargetProperty(scaleY, "ScaleY");
+
+            sb.Children.Add(fade);
+            sb.Children.Add(slide);
+            sb.Children.Add(scaleX);
+            sb.Children.Add(scaleY);
+            _dockAuthorStoryboard = sb;
+            sb.Begin();
+        }
+        else
+        {
+            var sb = new Storyboard();
+            var dur = new Duration(TimeSpan.FromMilliseconds(160));
+            var ease = new CubicEase { EasingMode = EasingMode.EaseIn };
+
+            var fade = new DoubleAnimation { From = DockAuthorHost.Opacity, To = 0, Duration = dur, EasingFunction = ease };
+            Storyboard.SetTarget(fade, DockAuthorHost);
+            Storyboard.SetTargetProperty(fade, "Opacity");
+
+            var slide = new DoubleAnimation { From = DockAuthorTransform.TranslateY, To = -10, Duration = dur, EasingFunction = ease };
+            Storyboard.SetTarget(slide, DockAuthorTransform);
+            Storyboard.SetTargetProperty(slide, "TranslateY");
+
+            sb.Children.Add(fade);
+            sb.Children.Add(slide);
+            sb.Completed += (_, _) =>
+            {
+                if (!_dockAuthorVisible)
+                    DockAuthorHost.Visibility = Visibility.Collapsed;
+            };
+            _dockAuthorStoryboard = sb;
+            sb.Begin();
+        }
     }
 
     private bool SupportsInlineCommentsSidebar(double viewportWidth) =>
-        HasQuestionContext ? viewportWidth >= 1020 : viewportWidth >= 1180;
+        HasQuestionContext ? viewportWidth >= 1100 : viewportWidth >= 1180;
 
     private bool IsInlineCommentsVisible =>
         InlineCommentsHost.Visibility == Visibility.Visible && SupportsInlineCommentsSidebar(ActualWidth);
@@ -875,28 +969,6 @@ public sealed partial class ReaderPage : Page
             ScheduleInlineCommentsSync(immediate: true);
     }
 
-    private async Task FocusEntryCommentsAsync(StreamCardEntry entry)
-    {
-        var content = entry.Content;
-        if (SupportsInlineCommentsSidebar(ActualWidth))
-        {
-            _inlineCommentsPinnedToQuestion = false;
-            if (_inlineCommentsCollapsed)
-                ExpandInlineCommentsSidebar(syncImmediately: false);
-            var authorName = string.IsNullOrWhiteSpace(content.Author.Name) ? "匿名用户" : content.Author.Name;
-            InlineCommentsPane.SetContextSubtitle(content.Kind == ZhihuContentKind.Article
-                ? "专栏文章评论"
-                : $"{authorName} 的回答评论");
-            if (!InlineCommentsPane.IsDisplayingTarget(content.Kind, content.Id))
-                await InlineCommentsPane.LoadAsync(content.Kind, content.Id, content.CommentCount);
-            InlineCommentsPane.FocusCloseButton();
-        }
-        else
-        {
-            await ShowCommentsOverlayAsync(content.Kind, content.Id, content.CommentCount);
-        }
-    }
-
     private void UpdateResponsiveLayout()
     {
         var width = ActualWidth;
@@ -904,7 +976,7 @@ public sealed partial class ReaderPage : Page
 
         var hasQuestion = HasQuestionContext;
         var supportsInline = SupportsInlineCommentsSidebar(width);
-        var nextTier = hasQuestion && width >= 1320
+        var nextTier = hasQuestion && width >= 1460
             ? LayoutTier.WideThreeCol
             : supportsInline
                 ? LayoutTier.MediumTwoCol
@@ -914,9 +986,10 @@ public sealed partial class ReaderPage : Page
 
         var showLeftSidebar = nextTier == LayoutTier.WideThreeCol && hasQuestion;
         var showRightSidebar = supportsInline && !_inlineCommentsCollapsed;
+        var verticalDock = width >= 860;
 
-        // Column 0: Left Sticky Sidebar
-        LeftSidebarCol.Width = showLeftSidebar ? new GridLength(290) : new GridLength(0);
+        // Column 0: Larger Pinned Left Sidebar (336px content + 16px right gap = 352px)
+        LeftSidebarCol.Width = showLeftSidebar ? new GridLength(352) : new GridLength(0);
         LeftSidebarScroll.Visibility = showLeftSidebar ? Visibility.Visible : Visibility.Collapsed;
         ActiveAuthorCard.Visibility = showLeftSidebar && _activeEntry is not null ? Visibility.Visible : Visibility.Collapsed;
 
@@ -924,31 +997,75 @@ public sealed partial class ReaderPage : Page
         MoveQuestionHeaderTo(showLeftSidebar ? LeftSidebarQuestionHost : InlineQuestionHost);
         ApplyQuestionHeaderLayout(inSidebar: showLeftSidebar, compact: width < 700);
 
-        // Column 2: Right Sticky Comments Sidebar
-        var rightWidth = width >= 1180 ? 350 : 330;
-        RightCommentsCol.Width = showRightSidebar ? new GridLength(rightWidth) : new GridLength(0);
+        // Column 3: Far-Right Pinned Comments Panel (360px content + 16px gap in wide, 340px + 16px in medium)
+        var rightContentWidth = width >= 1320 ? 360 : 340;
+        RightCommentsCol.Width = showRightSidebar ? new GridLength(rightContentWidth + 16) : new GridLength(0);
         InlineCommentsHost.Visibility = showRightSidebar ? Visibility.Visible : Visibility.Collapsed;
 
+        // Column 2 vs Bottom Horizontal: Windows 11 Fluent FloatingDock
+        if (verticalDock)
+        {
+            Grid.SetColumn(FloatingDock, 2);
+            FloatingDock.HorizontalAlignment = HorizontalAlignment.Center;
+            FloatingDock.VerticalAlignment = VerticalAlignment.Center;
+            FloatingDock.Margin = showRightSidebar
+                ? new Thickness(10, 0, 2, 0)
+                : new Thickness(10, 0, 8, 0);
+            FloatingDock.Padding = new Thickness(4, 6, 4, 6);
+            FloatingDock.CornerRadius = new CornerRadius(8);
+            FloatingDock.Translation = new System.Numerics.Vector3(0, 0, 16);
+            DockPanel.Orientation = Orientation.Vertical;
+            DockPanel.Spacing = 2;
+            DockAuthorHost.Orientation = Orientation.Vertical;
+            DockDownvoteButton.Width = 42;
+            DockDownvoteButton.Height = 28;
+            SetDividerOrientation(DockAuthorDivider, vertical: false);
+            SetDividerOrientation(DockDivider1, vertical: false);
+            SetDividerOrientation(DockDividerMore, vertical: false);
+        }
+        else
+        {
+            Grid.SetColumn(FloatingDock, 1);
+            FloatingDock.HorizontalAlignment = HorizontalAlignment.Center;
+            FloatingDock.VerticalAlignment = VerticalAlignment.Bottom;
+            FloatingDock.Margin = new Thickness(16, 0, 16, 18);
+            FloatingDock.Padding = new Thickness(6, 4, 6, 4);
+            FloatingDock.CornerRadius = new CornerRadius(8);
+            FloatingDock.Translation = new System.Numerics.Vector3(0, 0, 20);
+            DockPanel.Orientation = Orientation.Horizontal;
+            DockPanel.Spacing = 2;
+            DockAuthorHost.Orientation = Orientation.Horizontal;
+            DockDownvoteButton.Width = 34;
+            DockDownvoteButton.Height = 34;
+            SetDividerOrientation(DockAuthorDivider, vertical: true);
+            SetDividerOrientation(DockDivider1, vertical: true);
+            SetDividerOrientation(DockDividerMore, vertical: true);
+        }
+
         // Column 1: Center Reading Waterfall widths & padding
-        var configuredWidth = Math.Clamp(_settings.Current.ReadingWidth, 680, 1100);
+        var configuredWidth = Math.Clamp(_settings.Current.ReadingWidth, 680, 960);
         if (showLeftSidebar)
         {
-            ReaderLayoutGrid.Padding = new Thickness(20, 14, 20, 16);
-            PaperOuterHost.Padding = new Thickness(0, 0, 0, 84);
-            PaperColumn.MaxWidth = showRightSidebar ? Math.Clamp(configuredWidth, 820, 960) : 1120;
+            ReaderLayoutGrid.Padding = new Thickness(16, 14, 16, 16);
+            PaperOuterHost.Padding = new Thickness(0, 0, 0, 48);
+            PaperColumn.MaxWidth = showRightSidebar ? Math.Min(configuredWidth, 900) : Math.Max(configuredWidth, 900);
         }
         else if (nextTier == LayoutTier.MediumTwoCol)
         {
-            ReaderLayoutGrid.Padding = new Thickness(20, 14, 20, 16);
-            PaperOuterHost.Padding = new Thickness(0, 0, 0, 84);
-            PaperColumn.MaxWidth = showRightSidebar ? Math.Clamp(configuredWidth, 820, 960) : 1080;
+            ReaderLayoutGrid.Padding = new Thickness(16, 14, 16, 16);
+            PaperOuterHost.Padding = new Thickness(0, 0, 0, 48);
+            PaperColumn.MaxWidth = showRightSidebar ? Math.Min(configuredWidth, 940) : Math.Max(configuredWidth, 940);
         }
         else
         {
             var compactPaper = width < 700;
             ReaderLayoutGrid.Padding = new Thickness(0);
-            PaperOuterHost.Padding = new Thickness(compactPaper ? 14 : 20, 12, compactPaper ? 14 : 20, 84);
-            PaperColumn.MaxWidth = Math.Max(960, configuredWidth);
+            PaperOuterHost.Padding = new Thickness(
+                compactPaper ? 14 : 20,
+                12,
+                verticalDock ? 6 : (compactPaper ? 14 : 20),
+                verticalDock ? 48 : 96);
+            PaperColumn.MaxWidth = Math.Max(920, configuredWidth);
         }
 
         // Stream header & comments sidebar toggle button
@@ -971,18 +1088,16 @@ public sealed partial class ReaderPage : Page
         ToggleCommentsSidebarButton.Visibility = supportsInline ? Visibility.Visible : Visibility.Collapsed;
         UpdateCommentsSidebarToggleVisual(showRightSidebar);
 
-        // Compact pill label visibility on very narrow screens
-        DockShareLabel.Visibility = width < 560 ? Visibility.Collapsed : Visibility.Visible;
+        DockShareLabel.Visibility = !verticalDock && width < 560 ? Visibility.Collapsed : Visibility.Visible;
 
-        // Card padding adapts smoothly
-        var cardPad = width < 700 ? new Thickness(20, 20, 20, 22) : new Thickness(28, 24, 28, 24);
+        var cardPad = width < 700 ? new Thickness(20, 20, 20, 22) : new Thickness(28, 24, 28, 26);
         foreach (var entry in _streamEntries)
             entry.Card.Padding = cardPad;
 
         if (tierChanged)
             RenderQuestionTopicPills();
 
-        // If transitioning into inline comments mode, close any overlay and sync inline pane
+        // Transitioning into inline comments mode: close overlay and sync inline pane
         if (showRightSidebar)
         {
             if (CommentsOverlay.Visibility == Visibility.Visible)
@@ -992,6 +1107,22 @@ public sealed partial class ReaderPage : Page
             {
                 ScheduleInlineCommentsSync(immediate: true);
             }
+        }
+    }
+
+    private static void SetDividerOrientation(Border divider, bool vertical)
+    {
+        if (vertical)
+        {
+            divider.Width = 1;
+            divider.Height = 24;
+            divider.Margin = new Thickness(4, 4, 4, 4);
+        }
+        else
+        {
+            divider.Width = double.NaN;
+            divider.Height = 1;
+            divider.Margin = new Thickness(6, 4, 6, 4);
         }
     }
 
@@ -1007,37 +1138,19 @@ public sealed partial class ReaderPage : Page
     {
         if (inSidebar)
         {
-            QuestionContextHeader.Padding = new Thickness(18, 16, 18, 16);
-            QuestionTitleText.FontSize = 19;
-            QuestionTitleText.LineHeight = 27;
-            QuestionAllAnswersInlineCol.Width = new GridLength(0);
-            Grid.SetRow(QuestionPrimaryActionsRow, 0);
-            Grid.SetColumn(QuestionPrimaryActionsRow, 0);
-            Grid.SetColumnSpan(QuestionPrimaryActionsRow, 2);
-            Grid.SetRow(QuestionSecondaryActionsRow, 1);
-            Grid.SetColumn(QuestionSecondaryActionsRow, 0);
-            Grid.SetColumnSpan(QuestionSecondaryActionsRow, 2);
-            Grid.SetRow(AllAnswersButton, 2);
-            Grid.SetColumn(AllAnswersButton, 0);
-            Grid.SetColumnSpan(AllAnswersButton, 2);
-            AllAnswersButton.HorizontalAlignment = HorizontalAlignment.Stretch;
+            QuestionContextHeader.Padding = new Thickness(22, 20, 22, 20);
+            QuestionTitleText.FontSize = 20;
+            QuestionTitleText.LineHeight = 29;
+            QuestionActionsLayout.MaxWidth = double.PositiveInfinity;
+            QuestionActionsLayout.HorizontalAlignment = HorizontalAlignment.Stretch;
         }
         else
         {
-            QuestionContextHeader.Padding = compact ? new Thickness(18, 16, 18, 16) : new Thickness(24, 18, 24, 18);
+            QuestionContextHeader.Padding = compact ? new Thickness(18, 16, 18, 16) : new Thickness(24, 20, 24, 20);
             QuestionTitleText.FontSize = compact ? 20 : 22;
             QuestionTitleText.LineHeight = compact ? 28 : 32;
-            QuestionAllAnswersInlineCol.Width = GridLength.Auto;
-            Grid.SetRow(QuestionPrimaryActionsRow, 0);
-            Grid.SetColumn(QuestionPrimaryActionsRow, 0);
-            Grid.SetColumnSpan(QuestionPrimaryActionsRow, 1);
-            Grid.SetRow(QuestionSecondaryActionsRow, 1);
-            Grid.SetColumn(QuestionSecondaryActionsRow, 0);
-            Grid.SetColumnSpan(QuestionSecondaryActionsRow, 1);
-            Grid.SetRow(AllAnswersButton, 0);
-            Grid.SetColumn(AllAnswersButton, 1);
-            Grid.SetColumnSpan(AllAnswersButton, 1);
-            AllAnswersButton.HorizontalAlignment = HorizontalAlignment.Right;
+            QuestionActionsLayout.MaxWidth = compact ? double.PositiveInfinity : 440;
+            QuestionActionsLayout.HorizontalAlignment = compact ? HorizontalAlignment.Stretch : HorizontalAlignment.Left;
         }
     }
 
@@ -1046,10 +1159,10 @@ public sealed partial class ReaderPage : Page
         ToggleCommentsSidebarIcon.Symbol = isOpen ? FluentSymbol.PanelRightContract : FluentSymbol.PanelRight;
         ToggleCommentsSidebarLabel.Text = isOpen ? "收起评论" : "评论栏";
         ToggleCommentsSidebarButton.Background = isOpen
-            ? ResourceBrush("ZhihuVotePillBrush")
+            ? ResourceBrush("SubtleFillColorSecondaryBrush")
             : new SolidColorBrush(Microsoft.UI.Colors.Transparent);
         ToggleCommentsSidebarButton.Foreground = isOpen
-            ? ResourceBrush("ZhihuVotePillForegroundBrush")
+            ? ResourceBrush("AccentTextFillColorPrimaryBrush")
             : ResourceBrush("TextFillColorSecondaryBrush");
     }
 
@@ -1129,7 +1242,7 @@ public sealed partial class ReaderPage : Page
         statsGrid.Children.Add(BuildStatColumn("关注者", FormatCompactCount(author.FollowerCount), 2));
         root.Children.Add(new Border
         {
-            CornerRadius = new CornerRadius(6),
+            CornerRadius = new CornerRadius(4),
             Background = ResourceBrush("SubtleFillColorSecondaryBrush"),
             Padding = new Thickness(8, 8, 8, 8),
             Child = statsGrid
@@ -1155,10 +1268,10 @@ public sealed partial class ReaderPage : Page
 
         var openProfile = new Button
         {
-            Content = "查看主页",
+            Content = "主页",
             HorizontalAlignment = HorizontalAlignment.Stretch,
             Padding = new Thickness(12, 6, 12, 6),
-            CornerRadius = new CornerRadius(6),
+            CornerRadius = new CornerRadius(4),
             IsEnabled = hasToken
         };
         openProfile.Click += async (_, _) =>
@@ -1222,24 +1335,40 @@ public sealed partial class ReaderPage : Page
         }
 
         var count = Math.Max(_answersTotalCount, _streamEntries.Count);
-        AllAnswersLabel.Text = count > 0 ? $"查看全部 {count:N0} 个回答" : "查看全部回答";
+        AllAnswersLabel.Text = count > 0 ? $"全部 {count:N0} 个回答" : "全部回答";
         if (HasQuestionContext)
             StreamHeaderTitle.Text = count > 0 ? $"全部回答 ({count:N0})" : "全部回答";
 
         var hasDetail = _questionDetail?.DetailDocument.Blocks.Count > 0;
-        QuestionDetailToggleButton.Visibility = hasDetail ? Visibility.Visible : Visibility.Collapsed;
         if (!hasDetail)
         {
             QuestionDetailBox.Visibility = Visibility.Collapsed;
+            QuestionDetailToggleButton.Visibility = Visibility.Collapsed;
             return;
         }
-        QuestionDetailToggleLabel.Text = _questionDetailExpanded ? "收起" : "描述";
-        QuestionDetailToggleIcon.Symbol = _questionDetailExpanded ? FluentSymbol.ChevronUp : FluentSymbol.ChevronDown;
-        QuestionDetailBox.Visibility = _questionDetailExpanded ? Visibility.Visible : Visibility.Collapsed;
-        if (_questionDetailExpanded && QuestionDetailHost.Children.Count == 0 && _questionDetail is not null)
+
+        // Inline description directly visible whenever the question has a description
+        QuestionDetailBox.Visibility = Visibility.Visible;
+        if (QuestionDetailHost.Children.Count == 0 && _questionDetail is not null)
         {
             QuestionDetailHost.Children.Add(_renderer.Render(_questionDetail.DetailDocument));
         }
+        UpdateQuestionDetailExpandState();
+    }
+
+    private void UpdateQuestionDetailExpandState()
+    {
+        QuestionDetailClip.MaxHeight = _questionDetailExpanded ? double.PositiveInfinity : 160;
+        QuestionDetailToggleLabel.Text = _questionDetailExpanded ? "收起" : "展开全部";
+        QuestionDetailToggleIcon.Symbol = _questionDetailExpanded ? FluentSymbol.ChevronUp : FluentSymbol.ChevronDown;
+        var isTall = QuestionDetailHost.ActualHeight > 164;
+        QuestionDetailToggleButton.Visibility = isTall || _questionDetailExpanded ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private void QuestionDetailHost_SizeChanged(object sender, SizeChangedEventArgs args)
+    {
+        if (QuestionDetailBox.Visibility == Visibility.Visible)
+            UpdateQuestionDetailExpandState();
     }
 
     private void RenderQuestionTopicPills()
@@ -1252,11 +1381,11 @@ public sealed partial class ReaderPage : Page
             return;
         }
 
-        var maxCharsPerRow = _layoutTier == LayoutTier.WideThreeCol ? 15 : 46;
+        var maxCharsPerRow = _layoutTier == LayoutTier.WideThreeCol ? 20 : 48;
         StackPanel? currentRow = null;
         var currentLen = 0;
 
-        foreach (var topic in topics.Take(6))
+        foreach (var topic in topics.Take(5))
         {
             if (string.IsNullOrWhiteSpace(topic)) continue;
             var weight = topic.Length + 2;
@@ -1268,14 +1397,16 @@ public sealed partial class ReaderPage : Page
             }
             currentRow.Children.Add(new Border
             {
-                Background = ResourceBrush("ZhihuVotePillBrush"),
-                CornerRadius = new CornerRadius(11),
-                Padding = new Thickness(9, 2, 9, 2),
+                Background = ResourceBrush("ControlFillColorDefaultBrush"),
+                BorderBrush = ResourceBrush("ControlStrokeColorDefaultBrush"),
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(4),
+                Padding = new Thickness(8, 3, 8, 3),
                 Child = new TextBlock
                 {
                     Text = topic,
-                    FontSize = 11,
-                    Foreground = ResourceBrush("ZhihuVotePillForegroundBrush")
+                    FontSize = 12,
+                    Foreground = ResourceBrush("TextFillColorSecondaryBrush")
                 }
             });
             currentLen += weight;
@@ -1287,61 +1418,32 @@ public sealed partial class ReaderPage : Page
     {
         FollowQuestionLabel.Text = _isFollowingQuestion ? "已关注" : "关注问题";
         FollowQuestionIcon.Symbol = _isFollowingQuestion ? FluentSymbol.Checkmark : FluentSymbol.Add;
-        FollowQuestionButton.Style = _isFollowingQuestion ? null : ResourceStyle("ZhihuVoteButtonStyle");
-        FollowQuestionButton.Padding = new Thickness(11, 6, 11, 6);
-        FollowQuestionButton.CornerRadius = new CornerRadius(6);
+        FollowQuestionButton.Style = _isFollowingQuestion
+            ? TryResourceStyle("DefaultButtonStyle")
+            : TryResourceStyle("AccentButtonStyle");
+        FollowQuestionButton.Padding = new Thickness(10, 7, 10, 7);
+        FollowQuestionButton.CornerRadius = new CornerRadius(4);
 
-        GoodQuestionLabel.Text = _isGoodQuestion ? "已赞好问题" : "好问题";
+        GoodQuestionLabel.Text = _isGoodQuestion ? "已赞" : "好问题";
         GoodQuestionIcon.IconVariant = _isGoodQuestion ? FluentIconVariant.Filled : FluentIconVariant.Regular;
-        GoodQuestionButton.Style = _isGoodQuestion ? ResourceStyle("ZhihuVoteButtonStyle") : null;
-        GoodQuestionButton.Padding = new Thickness(10, 6, 10, 6);
-        GoodQuestionButton.CornerRadius = new CornerRadius(6);
+        var goodFg = _isGoodQuestion
+            ? ResourceBrush("AccentTextFillColorPrimaryBrush")
+            : ResourceBrush("TextFillColorSecondaryBrush");
+        GoodQuestionIcon.Foreground = goodFg;
+        GoodQuestionLabel.Foreground = goodFg;
 
         var commentCount = _questionDetail?.CommentCount ?? 0;
-        QuestionCommentsLabel.Text = commentCount > 0 ? $"问题评论 {FormatCompactCount(commentCount)}" : "问题评论";
+        QuestionCommentsLabel.Text = commentCount > 0 ? $"评论 {FormatCompactCount(commentCount)}" : "评论";
     }
 
     private void ApplyFollowButtonStyle(Button button, bool isFollowing)
     {
         button.Content = isFollowing ? "已关注" : "+ 关注";
-        button.Style = isFollowing ? null : ResourceStyle("ZhihuVoteButtonStyle");
+        button.Style = isFollowing
+            ? TryResourceStyle("DefaultButtonStyle")
+            : TryResourceStyle("AccentButtonStyle");
         button.Padding = new Thickness(12, 6, 12, 6);
-        button.CornerRadius = new CornerRadius(6);
-    }
-
-    private void UpdateCardFooterState(StreamCardEntry entry)
-    {
-        var article = entry.Content;
-        var isUp = article.UserVote == ZhihuVoteType.Up;
-        var upPanel = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 5 };
-        var upFg = isUp ? new SolidColorBrush(Microsoft.UI.Colors.White) : ResourceBrush("ZhihuVotePillForegroundBrush");
-        upPanel.Children.Add(new FluentSymbolIcon
-        {
-            Symbol = FluentSymbol.CaretUp,
-            IconVariant = FluentIconVariant.Filled,
-            FontSize = 13,
-            Foreground = upFg,
-            VerticalAlignment = VerticalAlignment.Center
-        });
-        upPanel.Children.Add(new TextBlock
-        {
-            Text = article.VoteupCount > 0
-                ? (isUp ? $"已赞同 {FormatCompactCount(article.VoteupCount)}" : $"赞同 {FormatCompactCount(article.VoteupCount)}")
-                : (isUp ? "已赞同" : "赞同"),
-            FontSize = 12,
-            FontWeight = FontWeights.SemiBold,
-            Foreground = upFg,
-            VerticalAlignment = VerticalAlignment.Center
-        });
-        entry.CardUpvoteButton.Content = upPanel;
-        entry.CardUpvoteButton.Background = ResourceBrush(isUp ? "ZhihuVotePillActiveBrush" : "ZhihuVotePillBrush");
-
-        UpdateCompactFooterButton(entry.CardHeartButton, article.IsThanked ? "已喜欢" : "喜欢", article.IsThanked,
-            article.IsThanked ? ResourceBrush("ZhihuHeartForegroundBrush") : ResourceBrush("TextFillColorSecondaryBrush"));
-
-        var saved = _bookmarks.Contains(ToBookmarkItem(article));
-        UpdateCompactFooterButton(entry.CardBookmarkButton, saved ? "已收藏" : "收藏", saved,
-            saved ? ResourceBrush("ZhihuVotePillForegroundBrush") : ResourceBrush("TextFillColorSecondaryBrush"));
+        button.CornerRadius = new CornerRadius(4);
     }
 
     private void UpdateDockState()
@@ -1352,30 +1454,24 @@ public sealed partial class ReaderPage : Page
         var isDown = article.UserVote == ZhihuVoteType.Down;
         var isThanked = article.IsThanked;
         var pillBg = ResourceBrush("ZhihuVotePillBrush");
-        var activeBlue = ResourceBrush("ZhihuVotePillActiveBrush");
-        var accent = ResourceBrush("ZhihuVotePillForegroundBrush");
         var heartPillBg = ResourceBrush("ZhihuHeartPillBrush");
         var heartFg = ResourceBrush("ZhihuHeartForegroundBrush");
-        var white = new SolidColorBrush(Microsoft.UI.Colors.White);
         var transparentBg = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
+        var accent = ResourceBrush("ZhihuVotePillForegroundBrush");
         var secondary = ResourceBrush("TextFillColorSecondaryBrush");
 
         DockUpvoteButton.IsEnabled = isAnswer;
         DockDownvoteButton.IsEnabled = isAnswer;
         DockDownvoteButton.Visibility = isAnswer ? Visibility.Visible : Visibility.Collapsed;
-        VoteSplitDivider.Visibility = isAnswer ? Visibility.Visible : Visibility.Collapsed;
-        DockUpvoteButton.CornerRadius = isAnswer ? new CornerRadius(17, 0, 0, 17) : new CornerRadius(17);
+        DockUpvoteButton.Background = isUp ? pillBg : transparentBg;
+        DockUpvoteIcon.IconVariant = isUp ? FluentIconVariant.Filled : FluentIconVariant.Regular;
+        DockUpvoteIcon.Foreground = isUp ? accent : secondary;
+        DockUpvoteText.Text = article.VoteupCount > 0 ? FormatCompactCount(article.VoteupCount) : "赞同";
+        DockUpvoteText.Foreground = isUp ? accent : secondary;
 
-        DockUpvoteButton.Background = isUp ? activeBlue : transparentBg;
-        DockUpvoteIcon.Foreground = isUp ? white : accent;
-        DockUpvoteText.Foreground = isUp ? white : accent;
-        DockUpvoteText.Text = article.VoteupCount > 0
-            ? (isUp ? $"已赞同 {FormatCompactCount(article.VoteupCount)}" : $"赞同 {FormatCompactCount(article.VoteupCount)}")
-            : (isUp ? "已赞同" : "赞同");
-
-        DockDownvoteButton.Background = isDown ? activeBlue : transparentBg;
-        DockDownvoteIcon.Foreground = isDown ? white : accent;
-        VoteSplitDivider.Opacity = (isUp || isDown) ? 0.35 : 0.25;
+        DockDownvoteButton.Background = isDown ? pillBg : transparentBg;
+        DockDownvoteIcon.IconVariant = isDown ? FluentIconVariant.Filled : FluentIconVariant.Regular;
+        DockDownvoteIcon.Foreground = isDown ? accent : secondary;
 
         DockCommentsText.Text = article.CommentCount > 0 ? FormatCompactCount(article.CommentCount) : "评论";
 
@@ -1391,7 +1487,7 @@ public sealed partial class ReaderPage : Page
         DockBookmarkButton.Background = saved ? pillBg : transparentBg;
         DockBookmarkIcon.IconVariant = saved ? FluentIconVariant.Filled : FluentIconVariant.Regular;
         DockBookmarkIcon.Foreground = saved ? accent : secondary;
-        DockBookmarkText.Text = saved ? "已收藏" : "收藏";
+        DockBookmarkText.Text = saved ? "已藏" : "收藏";
         DockBookmarkText.Foreground = saved ? accent : secondary;
     }
 
@@ -1467,7 +1563,7 @@ public sealed partial class ReaderPage : Page
         if (nextVisible is not null)
         {
             SetActiveEntry(nextVisible, immediateCommentsSync: true);
-            UpdateActiveEntryOnScroll();
+            UpdateActiveEntryAndDockAuthorOnScroll();
         }
         else if (!_answersIsEnd && !string.IsNullOrWhiteSpace(_questionId))
         {
@@ -1490,7 +1586,6 @@ public sealed partial class ReaderPage : Page
         var article = entry.Content;
         var token = _loadCancellation.Token;
         var vote = article.UserVote == requested ? ZhihuVoteType.Neutral : requested;
-        entry.CardUpvoteButton.IsEnabled = false;
         if (ReferenceEquals(_activeEntry, entry))
         {
             DockUpvoteButton.IsEnabled = false;
@@ -1502,19 +1597,15 @@ public sealed partial class ReaderPage : Page
                 throw new InvalidOperationException("知乎未接受本次投票，请稍后重试。");
             var newCount = Math.Max(0, article.VoteupCount + (vote == ZhihuVoteType.Up ? 1 : 0) - (article.UserVote == ZhihuVoteType.Up ? 1 : 0));
             entry.Content = article with { UserVote = vote, VoteupCount = newCount };
-            entry.TopMetaText.Text = BuildTopMetadataText(entry.Content);
+            entry.TopMetaText.Text = BuildTopVoteMetaText(entry.Content);
             entry.TopMetaText.Visibility = string.IsNullOrWhiteSpace(entry.TopMetaText.Text) ? Visibility.Collapsed : Visibility.Visible;
-            UpdateCardFooterState(entry);
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested) { }
         catch (Exception ex) { if (!token.IsCancellationRequested) ShowError("投票失败", ex); }
         finally
         {
             if (!token.IsCancellationRequested)
-            {
-                entry.CardUpvoteButton.IsEnabled = true;
                 UpdateDockState();
-            }
         }
     }
 
@@ -1524,7 +1615,6 @@ public sealed partial class ReaderPage : Page
         var article = entry.Content;
         var token = _loadCancellation.Token;
         var nextThank = !article.IsThanked;
-        entry.CardHeartButton.IsEnabled = false;
         if (ReferenceEquals(_activeEntry, entry))
             DockHeartButton.IsEnabled = false;
         try
@@ -1532,17 +1622,13 @@ public sealed partial class ReaderPage : Page
             if (!await _client.Content.ThankAnswerAsync(article.Id, nextThank, token))
                 throw new InvalidOperationException("知乎未接受本次喜欢操作，请稍后重试。");
             entry.Content = article with { IsThanked = nextThank };
-            UpdateCardFooterState(entry);
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested) { }
         catch (Exception ex) { if (!token.IsCancellationRequested) ShowError("喜欢操作失败", ex); }
         finally
         {
             if (!token.IsCancellationRequested)
-            {
-                entry.CardHeartButton.IsEnabled = true;
                 UpdateDockState();
-            }
         }
     }
 
@@ -1584,7 +1670,6 @@ public sealed partial class ReaderPage : Page
         try
         {
             var added = _bookmarks.Toggle(ToBookmarkItem(entry.Content));
-            UpdateCardFooterState(entry);
             UpdateDockState();
             App.Current.MainWindow?.ShowNotice(
                 added ? "已加入本地收藏" : "已取消本地收藏",
@@ -1661,7 +1746,7 @@ public sealed partial class ReaderPage : Page
             UpdateCommentsSheetLayout();
             CommentsOverlay.Visibility = Visibility.Visible;
             ReaderScroll.IsHitTestVisible = false;
-            FloatingActionBar.IsHitTestVisible = false;
+            FloatingDock.IsHitTestVisible = false;
             AnimateCommentsOpen();
             DispatcherQueue.TryEnqueue(() =>
             {
@@ -1745,7 +1830,7 @@ public sealed partial class ReaderPage : Page
         UpdateCommentsSheetLayout();
         CommentsOverlay.Visibility = Visibility.Visible;
         ReaderScroll.IsHitTestVisible = false;
-        FloatingActionBar.IsHitTestVisible = false;
+        FloatingDock.IsHitTestVisible = false;
         AnimateCommentsOpen();
         DispatcherQueue.TryEnqueue(() =>
         {
@@ -1762,7 +1847,7 @@ public sealed partial class ReaderPage : Page
             CommentsSheetHost.VerticalAlignment = VerticalAlignment.Center;
             CommentsSheetHost.Width = Math.Min(700, Math.Max(420, ActualWidth - 96));
             CommentsSheetHost.Height = Math.Min(740, Math.Max(460, ActualHeight * 0.82));
-            CommentsSheetHost.CornerRadius = new CornerRadius(12);
+            CommentsSheetHost.CornerRadius = new CornerRadius(8);
             CommentsPane.SetSheetMode(isBottomSheet: false);
         }
         else
@@ -1771,7 +1856,7 @@ public sealed partial class ReaderPage : Page
             CommentsSheetHost.VerticalAlignment = VerticalAlignment.Bottom;
             CommentsSheetHost.Width = double.NaN;
             CommentsSheetHost.Height = Math.Max(420, ActualHeight * 0.78);
-            CommentsSheetHost.CornerRadius = new CornerRadius(16, 16, 0, 0);
+            CommentsSheetHost.CornerRadius = new CornerRadius(8, 8, 0, 0);
             CommentsPane.SetSheetMode(isBottomSheet: true);
         }
     }
@@ -1813,55 +1898,22 @@ public sealed partial class ReaderPage : Page
         CommentsSheetTranslation.Y = 0;
         CommentsSheetHost.Opacity = 1;
         ReaderScroll.IsHitTestVisible = true;
-        FloatingActionBar.IsHitTestVisible = true;
+        FloatingDock.IsHitTestVisible = true;
         if (wasOpen && _loaded) _commentsPreviousFocus?.Focus(FocusState.Programmatic);
         _commentsPreviousFocus = null;
     }
 
-    private static Button CreateCompactFooterButton(FluentSymbol symbol, string label, string accessibleName, bool filled = false)
+    private static string BuildTopVoteMetaText(ReaderContent article)
     {
-        var content = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 5 };
-        content.Children.Add(new FluentSymbolIcon
-        {
-            Symbol = symbol,
-            IconVariant = filled ? FluentIconVariant.Filled : FluentIconVariant.Regular,
-            FontSize = 14,
-            VerticalAlignment = VerticalAlignment.Center
-        });
-        content.Children.Add(new TextBlock { Text = label, FontSize = 12, VerticalAlignment = VerticalAlignment.Center });
-        var button = new Button
-        {
-            Content = content,
-            Style = ResourceStyle("FeedActionButtonStyle"),
-            CornerRadius = new CornerRadius(14),
-            Padding = new Thickness(9, 5, 9, 5)
-        };
-        AutomationProperties.SetName(button, accessibleName);
-        return button;
+        if (article.VoteupCount <= 0) return "";
+        return article.Kind == ZhihuContentKind.Article
+            ? $"{article.VoteupCount:N0} 人赞同了该文章"
+            : $"{article.VoteupCount:N0} 人赞同了该回答";
     }
 
-    private static void UpdateCompactFooterButton(Button button, string label, bool filled, Brush foreground)
-    {
-        if (button.Content is StackPanel panel)
-        {
-            if (panel.Children.FirstOrDefault() is FluentSymbolIcon icon)
-            {
-                icon.IconVariant = filled ? FluentIconVariant.Filled : FluentIconVariant.Regular;
-                icon.Foreground = foreground;
-            }
-            if (panel.Children.LastOrDefault() is TextBlock text)
-            {
-                text.Text = label;
-                text.Foreground = foreground;
-            }
-        }
-    }
-
-    private static string BuildTopMetadataText(ReaderContent article)
+    private static string BuildBottomPublishMetaText(ReaderContent article)
     {
         var parts = new List<string>();
-        if (article.Kind == ZhihuContentKind.Answer && article.VoteupCount > 0)
-            parts.Add($"{article.VoteupCount:N0} 人赞同了该回答");
         if (article.CreatedTime > DateTimeOffset.UnixEpoch)
             parts.Add($"发布于 {article.CreatedTime.ToLocalTime():yyyy-MM-dd HH:mm}");
         if (article.UpdatedTime > DateTimeOffset.UnixEpoch &&
@@ -1948,9 +2000,15 @@ public sealed partial class ReaderPage : Page
         catch (Exception ex) { App.Current.MainWindow?.ShowNotice("复制失败", ex.Message); }
     }
 
+    private static void ShareOrCopyFallback(string title, string url, string? description = null)
+    {
+        if (!WindowsShareService.TryShare(App.Current.MainWindow, title, url, description))
+            CopyLink(url);
+    }
+
     private async void ReaderScroll_ViewChanged(object sender, ScrollViewerViewChangedEventArgs args)
     {
-        UpdateActiveEntryOnScroll();
+        UpdateActiveEntryAndDockAuthorOnScroll();
         if (_request.Kind != ZhihuContentKind.Article &&
             !_answersLoading && !_answersIsEnd &&
             ReaderScroll.ScrollableHeight > 0 &&
@@ -2034,31 +2092,36 @@ public sealed partial class ReaderPage : Page
         if (string.IsNullOrWhiteSpace(_questionId)) return;
         var url = $"https://www.zhihu.com/question/{_questionId}";
         var title = _questionDetail?.Title ?? QuestionTitleText.Text;
-        ShowShareMenu(QuestionShareButton, title, url);
+        var description = string.IsNullOrWhiteSpace(QuestionStatsText.Text) ? null : QuestionStatsText.Text;
+        ShareOrCopyFallback(title, url, description);
     }
 
     private void DockShare_Click(object sender, RoutedEventArgs args)
     {
         if (_activeEntry?.Content is not { } article) return;
         var url = GetCanonicalUrl(article.Kind, article.Id, _questionId);
-        ShowShareMenu(DockShareButton, article.Title, url);
+        var description = string.IsNullOrWhiteSpace(article.Author.Name)
+            ? null
+            : $"{article.Author.Name} 的{(article.Kind == ZhihuContentKind.Article ? "专栏文章" : "知乎回答")}";
+        ShareOrCopyFallback(article.Title, url, description);
     }
 
-    private static void ShowShareMenu(FrameworkElement target, string title, string url)
+    private void DockAuthor_Click(object sender, RoutedEventArgs args)
     {
-        var flyout = new MenuFlyout();
-        var copyUrl = new MenuFlyoutItem { Text = "复制链接", Icon = new FluentSymbolIcon { Symbol = FluentSymbol.Copy } };
-        copyUrl.Click += (_, _) => CopyLink(url);
-        var copyBoth = new MenuFlyoutItem { Text = "复制标题与链接", Icon = new FluentSymbolIcon { Symbol = FluentSymbol.DocumentText } };
-        copyBoth.Click += (_, _) => CopyLink($"{title} - 知乎\n{url}");
-        var openBrowser = new MenuFlyoutItem { Text = "在浏览器中打开", Icon = new FluentSymbolIcon { Symbol = FluentSymbol.Open } };
-        openBrowser.Click += async (_, _) => await OpenInBrowserAsync(url);
-        flyout.Items.Add(copyUrl);
-        flyout.Items.Add(copyBoth);
-        flyout.Items.Add(new MenuFlyoutSeparator());
-        flyout.Items.Add(openBrowser);
-        flyout.ShowAt(target);
+        if (_activeEntry is null) return;
+        CancelAuthorHover();
+        var placement = DockPanel.Orientation == Orientation.Vertical ? FlyoutPlacementMode.Left : FlyoutPlacementMode.Top;
+        ShowAuthorCardFlyout(DockAuthorButton, _activeEntry, placement);
     }
+
+    private void DockAuthor_PointerEntered(object sender, PointerRoutedEventArgs args)
+    {
+        if (_activeEntry is null) return;
+        var placement = DockPanel.Orientation == Orientation.Vertical ? FlyoutPlacementMode.Left : FlyoutPlacementMode.Top;
+        ScheduleAuthorHover(DockAuthorButton, _activeEntry, placement);
+    }
+
+    private void DockAuthor_PointerExited(object sender, PointerRoutedEventArgs args) => CancelAuthorHover();
 
     private async void SideAuthorFollow_Click(object sender, RoutedEventArgs args)
     {
@@ -2082,7 +2145,7 @@ public sealed partial class ReaderPage : Page
     private void ToggleQuestionDetail_Click(object sender, RoutedEventArgs args)
     {
         _questionDetailExpanded = !_questionDetailExpanded;
-        UpdateQuestionHeaderState();
+        UpdateQuestionDetailExpandState();
     }
 
     private void DockMore_Click(object sender, RoutedEventArgs args)
@@ -2096,7 +2159,7 @@ public sealed partial class ReaderPage : Page
     {
         if (!_loaded) return;
         UpdateResponsiveLayout();
-        UpdateActiveEntryOnScroll();
+        UpdateActiveEntryAndDockAuthorOnScroll();
         if (CommentsOverlay.Visibility == Visibility.Visible) UpdateCommentsSheetLayout();
     }
 
@@ -2201,6 +2264,8 @@ public sealed partial class ReaderPage : Page
     }
 
     private static Style ResourceStyle(string key) => (Style)Application.Current.Resources[key];
+    private static Style? TryResourceStyle(string key) =>
+        Application.Current.Resources.TryGetValue(key, out var value) ? value as Style : null;
     private static Brush ResourceBrush(string key) => (Brush)Application.Current.Resources[key];
     private static string FormatCompactCount(int count) => count >= 10000 ? $"{count / 10000d:0.#}万" : Math.Max(0, count).ToString("N0");
 }

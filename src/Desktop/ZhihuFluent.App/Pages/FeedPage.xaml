@@ -9,29 +9,24 @@
             <RowDefinition Height="Auto" />
             <RowDefinition Height="*" />
         </Grid.RowDefinitions>
-        <Border x:Name="FeedNoticeHost" Padding="28,12,28,0" Visibility="Collapsed">
-            <InfoBar x:Name="FeedNotice" IsOpen="False" Severity="Warning" MaxWidth="1360"
+        <Border x:Name="FeedNoticeHost" Padding="24,12,24,0" Visibility="Collapsed">
+            <InfoBar x:Name="FeedNotice" IsOpen="False" Severity="Warning" MaxWidth="960"
                      HorizontalAlignment="Center" Closed="FeedNotice_Closed">
                 <StackPanel x:Name="FeedRecoveryActions" Orientation="Horizontal" Spacing="8" Visibility="Collapsed">
-                    <Button Content="重试" Click="RefreshFeed_Click" />
-                    <Button x:Name="FeedSignInButton" Content="重新登录" Visibility="Collapsed" Click="FeedSignIn_Click" />
+                    <Button Content="重试" CornerRadius="4" Click="RefreshFeed_Click" />
+                    <Button x:Name="FeedSignInButton" Content="重新登录" CornerRadius="4" Visibility="Collapsed" Click="FeedSignIn_Click" />
                 </StackPanel>
             </InfoBar>
         </Border>
 
-        <Grid x:Name="FeedWorkspaceGrid" Grid.Row="1" MaxWidth="1360" HorizontalAlignment="Stretch">
-            <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="*" />
-                <ColumnDefinition x:Name="FeedSidebarCol" Width="0" />
-            </Grid.ColumnDefinitions>
-
+        <Grid x:Name="FeedWorkspaceGrid" Grid.Row="1">
+            <!-- Dead-Center Main Feed Column (ALWAYS 100% mathematically centered, never shifted) -->
             <ScrollViewer x:Name="FeedScroll"
-                          Grid.Column="0"
                           HorizontalScrollBarVisibility="Disabled"
                           HorizontalContentAlignment="Stretch"
                           ViewChanged="FeedScroll_ViewChanged">
-                <Grid x:Name="FeedMainHost" Padding="28,16,28,80">
-                    <StackPanel x:Name="FeedMainColumn" MaxWidth="1080" HorizontalAlignment="Stretch" Spacing="12">
+                <Grid x:Name="FeedMainHost" Padding="24,16,24,80">
+                    <StackPanel x:Name="FeedMainColumn" MaxWidth="960" HorizontalAlignment="Stretch" Spacing="12">
                         <Grid ColumnSpacing="12" Margin="2,0,2,2">
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="*" />
@@ -40,8 +35,21 @@
                             <TextBlock x:Name="FeedTitle" Text="推荐" Style="{StaticResource SubtitleTextBlockStyle}"
                                        VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
                             <ComboBox x:Name="CollectionPicker" Grid.Column="1" MinWidth="200" MaxWidth="320"
+                                      CornerRadius="4"
                                       Visibility="Collapsed" SelectionChanged="CollectionPicker_SelectionChanged"
                                       AutomationProperties.Name="选择收藏夹" />
+                            <Button x:Name="ClearHistoryButton"
+                                    Grid.Column="1"
+                                    Padding="10,5"
+                                    CornerRadius="4"
+                                    Visibility="Collapsed"
+                                    Click="ClearHistory_Click"
+                                    AutomationProperties.Name="清空浏览历史">
+                                <StackPanel Orientation="Horizontal" Spacing="6">
+                                    <icons:SymbolIcon Symbol="Delete" FontSize="14" VerticalAlignment="Center" />
+                                    <TextBlock Text="清空历史" FontSize="13" VerticalAlignment="Center" />
+                                </StackPanel>
+                            </Button>
                         </Grid>
                         <ProgressRing x:Name="FeedBusy" IsActive="False" Width="28" Height="28"
                                       HorizontalAlignment="Center" Margin="0,32" Visibility="Collapsed" />
@@ -65,14 +73,17 @@
                 </Grid>
             </ScrollViewer>
 
-            <!-- Right Sticky Sidebar (Wide >= 1180px & not on Hot tab) -->
-            <ScrollViewer x:Name="FeedSidebarScroll"
-                          Grid.Column="1"
+            <!-- Far-Right Locked Hot List Sidebar (Independent Overlay, visible ONLY at >= 1580px without shifting center) -->
+            <ScrollViewer x:Name="RightSidebarHost"
+                          Width="280"
+                          HorizontalAlignment="Right"
+                          VerticalAlignment="Top"
+                          Margin="0,16,20,88"
                           HorizontalScrollBarVisibility="Disabled"
                           VerticalScrollBarVisibility="Auto"
                           HorizontalContentAlignment="Stretch"
                           Visibility="Collapsed">
-                <StackPanel Spacing="14" Padding="10,16,28,80">
+                <StackPanel Spacing="12" Padding="0,0,2,8">
                     <Border Style="{StaticResource FluentCardStyle}" Padding="16,14">
                         <StackPanel Spacing="10">
                             <Grid ColumnSpacing="8">
@@ -94,11 +105,11 @@
                                 <Button Grid.Column="2"
                                         Style="{StaticResource FluentSubtleButtonStyle}"
                                         Padding="6,3"
-                                        CornerRadius="6"
+                                        CornerRadius="4"
                                         Click="SidebarViewAllHot_Click"
                                         AutomationProperties.Name="查看全部热榜">
                                     <StackPanel Orientation="Horizontal" Spacing="2">
-                                        <TextBlock Text="查看全部热榜" FontSize="12" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" VerticalAlignment="Center" />
+                                        <TextBlock Text="全部热榜" FontSize="12" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" VerticalAlignment="Center" />
                                         <icons:SymbolIcon Symbol="ChevronRight" FontSize="11" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" VerticalAlignment="Center" />
                                     </StackPanel>
                                 </Button>
@@ -147,7 +158,7 @@
                                 <Button Grid.Column="2"
                                         Style="{StaticResource FluentSubtleButtonStyle}"
                                         Padding="6,3"
-                                        CornerRadius="6"
+                                        CornerRadius="4"
                                         Click="SidebarViewCollections_Click"
                                         AutomationProperties.Name="打开收藏夹">
                                     <StackPanel Orientation="Horizontal" Spacing="2">
@@ -164,12 +175,12 @@
             </ScrollViewer>
         </Grid>
 
-        <!-- Fixed Bottom-Right Floating Utility Stack (Back to Top + Refresh) -->
+        <!-- Fixed Bottom-Right Fluent Utility Stack (Back to Top + Refresh) -->
         <StackPanel x:Name="FloatingUtilityStack"
                     Grid.RowSpan="2"
                     HorizontalAlignment="Right"
                     VerticalAlignment="Bottom"
-                    Margin="0,0,24,24"
+                    Margin="0,0,20,20"
                     Spacing="8">
             <Button x:Name="BackToTopButton"
                     Style="{StaticResource FloatingFabButtonStyle}"
@@ -181,7 +192,7 @@
                 <Button.Shadow>
                     <ThemeShadow x:Name="BackToTopShadow" />
                 </Button.Shadow>
-                <icons:SymbolIcon Symbol="ArrowUp" FontSize="16" />
+                <icons:SymbolIcon Symbol="ArrowUp" FontSize="15" />
             </Button>
             <Button x:Name="PageRefreshButton"
                     Style="{StaticResource FloatingFabButtonStyle}"
@@ -191,14 +202,14 @@
                 <Button.Shadow>
                     <ThemeShadow x:Name="RefreshFabShadow" />
                 </Button.Shadow>
-                <icons:SymbolIcon Symbol="ArrowClockwise" FontSize="16" />
+                <icons:SymbolIcon Symbol="ArrowClockwise" FontSize="15" />
             </Button>
         </StackPanel>
 
         <Grid x:Name="CommentsOverlay" Grid.RowSpan="2" Visibility="Collapsed">
             <Border x:Name="CommentsScrim" Background="#66000000" Tapped="CommentsScrim_Tapped" />
             <Border x:Name="CommentsSheetHost" Background="{ThemeResource ZhihuElevatedSurfaceBrush}"
-                    BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1">
+                    BorderBrush="{ThemeResource SurfaceStrokeColorFlyoutBrush}" BorderThickness="1">
                 <Border.RenderTransform>
                     <TranslateTransform x:Name="CommentsSheetTranslation" />
                 </Border.RenderTransform>

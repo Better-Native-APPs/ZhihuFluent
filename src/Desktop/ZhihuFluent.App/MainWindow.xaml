@@ -2,6 +2,7 @@
     x:Class="ZhihuFluent.App.MainWindow"
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:dev="using:DevWinUI"
     xmlns:icons="using:FluentIcons.WinUI"
     Title="知乎Fluent">
     <Window.SystemBackdrop>
@@ -77,315 +78,214 @@
                         SizeChanged="AppTitleBar_SizeChanged"
                         ToolTipService.ToolTip="我的账号"
                         AutomationProperties.Name="我的账号">
-                        <PersonPicture x:Name="AccountAvatar"
-                                       Width="28"
-                                       Height="28"
-                                       CornerRadius="16"
-                                       DisplayName="知乎用户" />
-                        <Button.Flyout>
-                            <MenuFlyout x:Name="AccountMenuFlyout"
-                                        Placement="BottomEdgeAlignedRight"
-                                        Opening="AccountMenuFlyout_Opening">
-                                <MenuFlyoutItem IsTabStop="False">
-                                    <MenuFlyoutItem.Template>
-                                        <ControlTemplate TargetType="MenuFlyoutItem">
-                                            <Grid x:Name="AccountCardRoot"
-                                                  Width="288"
-                                                  Padding="14,12,14,10"
-                                                  RowSpacing="12"
-                                                  Loaded="AccountCard_Loaded">
-                                                <Grid.RowDefinitions>
-                                                    <RowDefinition Height="Auto" />
-                                                    <RowDefinition Height="Auto" />
-                                                </Grid.RowDefinitions>
-                                                <Grid ColumnSpacing="12">
+                    <PersonPicture x:Name="AccountAvatar"
+                                   Width="28"
+                                   Height="28"
+                                   CornerRadius="16"
+                                   DisplayName="知乎用户" />
+                    <Button.Flyout>
+                        <MenuFlyout x:Name="AccountMenuFlyout"
+                                    Placement="BottomEdgeAlignedRight"
+                                    Opening="AccountMenuFlyout_Opening">
+                            <MenuFlyoutItem IsTabStop="False">
+                                <MenuFlyoutItem.Template>
+                                    <ControlTemplate TargetType="MenuFlyoutItem">
+                                        <Grid x:Name="AccountCardRoot"
+                                              Width="288"
+                                              Padding="14,12,14,10"
+                                              RowSpacing="12"
+                                              Loaded="AccountCard_Loaded">
+                                            <Grid.RowDefinitions>
+                                                <RowDefinition Height="Auto" />
+                                                <RowDefinition Height="Auto" />
+                                            </Grid.RowDefinitions>
+                                            <Grid ColumnSpacing="12">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="Auto" />
+                                                    <ColumnDefinition Width="*" />
+                                                </Grid.ColumnDefinitions>
+                                                <PersonPicture x:Name="FlyoutAvatar"
+                                                               Width="48"
+                                                               Height="48"
+                                                               VerticalAlignment="Top"
+                                                               DisplayName="知乎用户" />
+                                                <StackPanel Grid.Column="1"
+                                                            VerticalAlignment="Center"
+                                                            Spacing="2">
+                                                    <TextBlock x:Name="FlyoutUserName"
+                                                               Text="知乎用户"
+                                                               Style="{StaticResource BodyStrongTextBlockStyle}"
+                                                               TextTrimming="CharacterEllipsis"
+                                                               MaxLines="1" />
+                                                    <TextBlock x:Name="FlyoutUserHeadline"
+                                                               Text="尚未填写个人简介"
+                                                               Style="{StaticResource CaptionTextBlockStyle}"
+                                                               Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                                               TextTrimming="CharacterEllipsis"
+                                                               MaxLines="1" />
+                                                    <HyperlinkButton x:Name="FlyoutSignOutButton"
+                                                                     Content="退出登录"
+                                                                     FontSize="12"
+                                                                     Margin="-4,2,0,0"
+                                                                     Padding="4,2"
+                                                                     Click="AccountCardSignOut_Click" />
+                                                </StackPanel>
+                                            </Grid>
+                                            <Border Grid.Row="1"
+                                                    CornerRadius="4"
+                                                    Background="{ThemeResource SubtleFillColorSecondaryBrush}"
+                                                    Padding="8,8">
+                                                <Grid>
                                                     <Grid.ColumnDefinitions>
-                                                        <ColumnDefinition Width="Auto" />
+                                                        <ColumnDefinition Width="*" />
+                                                        <ColumnDefinition Width="*" />
                                                         <ColumnDefinition Width="*" />
                                                     </Grid.ColumnDefinitions>
-                                                    <PersonPicture x:Name="FlyoutAvatar"
-                                                                   Width="48"
-                                                                   Height="48"
-                                                                   VerticalAlignment="Top"
-                                                                   DisplayName="知乎用户" />
-                                                    <StackPanel Grid.Column="1"
-                                                                VerticalAlignment="Center"
-                                                                Spacing="2">
-                                                        <TextBlock x:Name="FlyoutUserName"
-                                                                   Text="知乎用户"
-                                                                   Style="{StaticResource BodyStrongTextBlockStyle}"
-                                                                   TextTrimming="CharacterEllipsis"
-                                                                   MaxLines="1" />
-                                                        <TextBlock x:Name="FlyoutUserHeadline"
-                                                                   Text="尚未填写个人简介"
+                                                    <StackPanel HorizontalAlignment="Center" Spacing="2">
+                                                        <TextBlock x:Name="FlyoutAnswerCount"
+                                                                   Text="—"
+                                                                   FontSize="14"
+                                                                   FontWeight="SemiBold"
+                                                                   HorizontalAlignment="Center" />
+                                                        <TextBlock Text="回答"
                                                                    Style="{StaticResource CaptionTextBlockStyle}"
                                                                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                                                                   TextTrimming="CharacterEllipsis"
-                                                                   MaxLines="1" />
-                                                        <HyperlinkButton x:Name="FlyoutSignOutButton"
-                                                                         Content="退出登录"
-                                                                         FontSize="12"
-                                                                         Margin="-4,2,0,0"
-                                                                         Padding="4,2"
-                                                                         Click="AccountCardSignOut_Click" />
+                                                                   HorizontalAlignment="Center" />
+                                                    </StackPanel>
+                                                    <StackPanel Grid.Column="1" HorizontalAlignment="Center" Spacing="2">
+                                                        <TextBlock x:Name="FlyoutFollowingCount"
+                                                                   Text="—"
+                                                                   FontSize="14"
+                                                                   FontWeight="SemiBold"
+                                                                   HorizontalAlignment="Center" />
+                                                        <TextBlock Text="关注"
+                                                                   Style="{StaticResource CaptionTextBlockStyle}"
+                                                                   Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                                                   HorizontalAlignment="Center" />
+                                                    </StackPanel>
+                                                    <StackPanel Grid.Column="2" HorizontalAlignment="Center" Spacing="2">
+                                                        <TextBlock x:Name="FlyoutFollowerCount"
+                                                                   Text="—"
+                                                                   FontSize="14"
+                                                                   FontWeight="SemiBold"
+                                                                   HorizontalAlignment="Center" />
+                                                        <TextBlock Text="粉丝"
+                                                                   Style="{StaticResource CaptionTextBlockStyle}"
+                                                                   Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                                                   HorizontalAlignment="Center" />
                                                     </StackPanel>
                                                 </Grid>
-                                                <Border Grid.Row="1"
-                                                        CornerRadius="6"
-                                                        Background="{ThemeResource SubtleFillColorSecondaryBrush}"
-                                                        Padding="8,8">
-                                                    <Grid>
-                                                        <Grid.ColumnDefinitions>
-                                                            <ColumnDefinition Width="*" />
-                                                            <ColumnDefinition Width="*" />
-                                                            <ColumnDefinition Width="*" />
-                                                        </Grid.ColumnDefinitions>
-                                                        <StackPanel HorizontalAlignment="Center" Spacing="2">
-                                                            <TextBlock x:Name="FlyoutAnswerCount"
-                                                                       Text="—"
-                                                                       FontSize="14"
-                                                                       FontWeight="SemiBold"
-                                                                       HorizontalAlignment="Center" />
-                                                            <TextBlock Text="回答"
-                                                                       Style="{StaticResource CaptionTextBlockStyle}"
-                                                                       Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                                                                       HorizontalAlignment="Center" />
-                                                        </StackPanel>
-                                                        <StackPanel Grid.Column="1" HorizontalAlignment="Center" Spacing="2">
-                                                            <TextBlock x:Name="FlyoutFollowingCount"
-                                                                       Text="—"
-                                                                       FontSize="14"
-                                                                       FontWeight="SemiBold"
-                                                                       HorizontalAlignment="Center" />
-                                                            <TextBlock Text="关注"
-                                                                       Style="{StaticResource CaptionTextBlockStyle}"
-                                                                       Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                                                                       HorizontalAlignment="Center" />
-                                                        </StackPanel>
-                                                        <StackPanel Grid.Column="2" HorizontalAlignment="Center" Spacing="2">
-                                                            <TextBlock x:Name="FlyoutFollowerCount"
-                                                                       Text="—"
-                                                                       FontSize="14"
-                                                                       FontWeight="SemiBold"
-                                                                       HorizontalAlignment="Center" />
-                                                            <TextBlock Text="粉丝"
-                                                                       Style="{StaticResource CaptionTextBlockStyle}"
-                                                                       Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                                                                       HorizontalAlignment="Center" />
-                                                        </StackPanel>
-                                                    </Grid>
-                                                </Border>
-                                            </Grid>
-                                        </ControlTemplate>
-                                    </MenuFlyoutItem.Template>
-                                </MenuFlyoutItem>
-                                <MenuFlyoutSeparator />
-                                <MenuFlyoutItem Text="个人主页" Click="MenuProfile_Click">
-                                    <MenuFlyoutItem.Icon>
-                                        <icons:SymbolIcon Symbol="Person" />
-                                    </MenuFlyoutItem.Icon>
-                                </MenuFlyoutItem>
-                                <MenuFlyoutItem x:Name="MenuAnswersItem" Text="我的回答" Click="MenuAnswers_Click">
-                                    <MenuFlyoutItem.Icon>
-                                        <icons:SymbolIcon Symbol="DocumentText" />
-                                    </MenuFlyoutItem.Icon>
-                                </MenuFlyoutItem>
-                                <MenuFlyoutItem x:Name="MenuArticlesItem" Text="我的文章" Click="MenuArticles_Click">
-                                    <MenuFlyoutItem.Icon>
-                                        <icons:SymbolIcon Symbol="BookOpen" />
-                                    </MenuFlyoutItem.Icon>
-                                </MenuFlyoutItem>
-                                <MenuFlyoutItem x:Name="MenuFollowingItem" Text="我的关注" Click="MenuFollowing_Click">
-                                    <MenuFlyoutItem.Icon>
-                                        <icons:SymbolIcon Symbol="People" />
-                                    </MenuFlyoutItem.Icon>
-                                </MenuFlyoutItem>
-                                <MenuFlyoutItem Text="我的收藏" Click="MenuCollections_Click">
-                                    <MenuFlyoutItem.Icon>
-                                        <icons:SymbolIcon Symbol="Bookmark" />
-                                    </MenuFlyoutItem.Icon>
-                                </MenuFlyoutItem>
-                                <MenuFlyoutSeparator />
-                                <MenuFlyoutItem Text="设置" Click="MenuSettings_Click">
-                                    <MenuFlyoutItem.Icon>
-                                        <icons:SymbolIcon Symbol="Settings" />
-                                    </MenuFlyoutItem.Icon>
-                                </MenuFlyoutItem>
-                            </MenuFlyout>
-                        </Button.Flyout>
+                                            </Border>
+                                        </Grid>
+                                    </ControlTemplate>
+                                </MenuFlyoutItem.Template>
+                            </MenuFlyoutItem>
+                            <MenuFlyoutSeparator />
+                            <MenuFlyoutItem Text="个人主页" Click="MenuProfile_Click">
+                                <MenuFlyoutItem.Icon>
+                                    <icons:SymbolIcon Symbol="Person" />
+                                </MenuFlyoutItem.Icon>
+                            </MenuFlyoutItem>
+                            <MenuFlyoutItem x:Name="MenuAnswersItem" Text="我的回答" Click="MenuAnswers_Click">
+                                <MenuFlyoutItem.Icon>
+                                    <icons:SymbolIcon Symbol="DocumentText" />
+                                </MenuFlyoutItem.Icon>
+                            </MenuFlyoutItem>
+                            <MenuFlyoutItem x:Name="MenuArticlesItem" Text="我的文章" Click="MenuArticles_Click">
+                                <MenuFlyoutItem.Icon>
+                                    <icons:SymbolIcon Symbol="BookOpen" />
+                                </MenuFlyoutItem.Icon>
+                            </MenuFlyoutItem>
+                            <MenuFlyoutItem x:Name="MenuFollowingItem" Text="我的关注" Click="MenuFollowing_Click">
+                                <MenuFlyoutItem.Icon>
+                                    <icons:SymbolIcon Symbol="People" />
+                                </MenuFlyoutItem.Icon>
+                            </MenuFlyoutItem>
+                            <MenuFlyoutItem Text="我的收藏" Click="MenuCollections_Click">
+                                <MenuFlyoutItem.Icon>
+                                    <icons:SymbolIcon Symbol="Bookmark" />
+                                </MenuFlyoutItem.Icon>
+                            </MenuFlyoutItem>
+                            <MenuFlyoutItem Text="浏览历史" Click="MenuHistory_Click">
+                                <MenuFlyoutItem.Icon>
+                                    <icons:SymbolIcon Symbol="History" />
+                                </MenuFlyoutItem.Icon>
+                            </MenuFlyoutItem>
+                            <MenuFlyoutSeparator />
+                            <MenuFlyoutItem Text="设置" Click="MenuSettings_Click">
+                                <MenuFlyoutItem.Icon>
+                                    <icons:SymbolIcon Symbol="Settings" />
+                                </MenuFlyoutItem.Icon>
+                            </MenuFlyoutItem>
+                        </MenuFlyout>
+                    </Button.Flyout>
                 </Button>
             </Grid>
         </Grid>
-        <Grid Grid.Row="1">
-            <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="72" />
-                <ColumnDefinition Width="*" />
-            </Grid.ColumnDefinitions>
-            <Grid x:Name="LeftNavRail" Background="Transparent">
+        <NavigationView x:Name="NavView"
+                        Grid.Row="1"
+                        Background="Transparent"
+                        IsBackButtonVisible="Collapsed"
+                        IsSettingsVisible="False"
+                        SelectionFollowsFocus="Disabled"
+                        Style="{StaticResource NavigationViewStoreStyle}"
+                        SelectionChanged="NavView_SelectionChanged"
+                        ItemInvoked="NavView_ItemInvoked">
+            <NavigationView.MenuItems>
+                <NavigationViewItem Content="推荐" Tag="recommend">
+                    <NavigationViewItem.Icon>
+                        <icons:SymbolIcon Symbol="Home" />
+                    </NavigationViewItem.Icon>
+                </NavigationViewItem>
+                <NavigationViewItem Content="热榜" Tag="hot">
+                    <NavigationViewItem.Icon>
+                        <icons:SymbolIcon Symbol="Fire" />
+                    </NavigationViewItem.Icon>
+                </NavigationViewItem>
+                <NavigationViewItem Content="关注" Tag="following">
+                    <NavigationViewItem.Icon>
+                        <icons:SymbolIcon Symbol="People" />
+                    </NavigationViewItem.Icon>
+                </NavigationViewItem>
+                <NavigationViewItem Content="收藏" Tag="collections">
+                    <NavigationViewItem.Icon>
+                        <icons:SymbolIcon Symbol="Bookmark" />
+                    </NavigationViewItem.Icon>
+                </NavigationViewItem>
+                <NavigationViewItem Content="历史" Tag="history">
+                    <NavigationViewItem.Icon>
+                        <icons:SymbolIcon Symbol="History" />
+                    </NavigationViewItem.Icon>
+                </NavigationViewItem>
+            </NavigationView.MenuItems>
+            <NavigationView.FooterMenuItems>
+                <NavigationViewItem x:Name="NavNotifications"
+                                    Content="消息"
+                                    Tag="notifications"
+                                    dev:StoreNavigationViewItemAttach.ShowNotificationDot="False">
+                    <NavigationViewItem.Icon>
+                        <icons:SymbolIcon Symbol="Alert" />
+                    </NavigationViewItem.Icon>
+                </NavigationViewItem>
+                <NavigationViewItem Content="设置" Tag="settings">
+                    <NavigationViewItem.Icon>
+                        <icons:SymbolIcon Symbol="Settings" />
+                    </NavigationViewItem.Icon>
+                </NavigationViewItem>
+            </NavigationView.FooterMenuItems>
+            <Grid>
                 <Grid.RowDefinitions>
-                    <RowDefinition Height="*" />
                     <RowDefinition Height="Auto" />
+                    <RowDefinition Height="*" />
                 </Grid.RowDefinitions>
-                <StackPanel Spacing="4" Padding="6,8,6,8" HorizontalAlignment="Center" VerticalAlignment="Top">
-                    <Button x:Name="NavRecommendButton"
-                            Style="{StaticResource StoreRailButtonStyle}"
-                            Tag="recommend"
-                            Click="RailNav_Click"
-                            ToolTipService.ToolTip="推荐"
-                            AutomationProperties.Name="推荐">
-                        <Grid>
-                            <Border x:Name="NavRecommendIndicator"
-                                    Width="3"
-                                    Height="20"
-                                    CornerRadius="2"
-                                    HorizontalAlignment="Left"
-                                    VerticalAlignment="Center"
-                                    Background="{ThemeResource AccentFillColorDefaultBrush}"
-                                    Visibility="Collapsed" />
-                            <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="3">
-                                <icons:SymbolIcon x:Name="NavRecommendIcon" Symbol="Home" FontSize="20" HorizontalAlignment="Center" />
-                                <TextBlock x:Name="NavRecommendLabel" Text="推荐" FontSize="11" HorizontalAlignment="Center" />
-                            </StackPanel>
-                        </Grid>
-                    </Button>
-                    <Button x:Name="NavHotButton"
-                            Style="{StaticResource StoreRailButtonStyle}"
-                            Tag="hot"
-                            Click="RailNav_Click"
-                            ToolTipService.ToolTip="热榜"
-                            AutomationProperties.Name="热榜">
-                        <Grid>
-                            <Border x:Name="NavHotIndicator"
-                                    Width="3"
-                                    Height="20"
-                                    CornerRadius="2"
-                                    HorizontalAlignment="Left"
-                                    VerticalAlignment="Center"
-                                    Background="{ThemeResource AccentFillColorDefaultBrush}"
-                                    Visibility="Collapsed" />
-                            <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="3">
-                                <icons:SymbolIcon x:Name="NavHotIcon" Symbol="Fire" FontSize="20" HorizontalAlignment="Center" />
-                                <TextBlock x:Name="NavHotLabel" Text="热榜" FontSize="11" HorizontalAlignment="Center" />
-                            </StackPanel>
-                        </Grid>
-                    </Button>
-                    <Button x:Name="NavFollowingButton"
-                            Style="{StaticResource StoreRailButtonStyle}"
-                            Tag="following"
-                            Click="RailNav_Click"
-                            ToolTipService.ToolTip="关注"
-                            AutomationProperties.Name="关注">
-                        <Grid>
-                            <Border x:Name="NavFollowingIndicator"
-                                    Width="3"
-                                    Height="20"
-                                    CornerRadius="2"
-                                    HorizontalAlignment="Left"
-                                    VerticalAlignment="Center"
-                                    Background="{ThemeResource AccentFillColorDefaultBrush}"
-                                    Visibility="Collapsed" />
-                            <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="3">
-                                <icons:SymbolIcon x:Name="NavFollowingIcon" Symbol="People" FontSize="20" HorizontalAlignment="Center" />
-                                <TextBlock x:Name="NavFollowingLabel" Text="关注" FontSize="11" HorizontalAlignment="Center" />
-                            </StackPanel>
-                        </Grid>
-                    </Button>
-                    <Button x:Name="NavCollectionsButton"
-                            Style="{StaticResource StoreRailButtonStyle}"
-                            Tag="collections"
-                            Click="RailNav_Click"
-                            ToolTipService.ToolTip="收藏"
-                            AutomationProperties.Name="收藏">
-                        <Grid>
-                            <Border x:Name="NavCollectionsIndicator"
-                                    Width="3"
-                                    Height="20"
-                                    CornerRadius="2"
-                                    HorizontalAlignment="Left"
-                                    VerticalAlignment="Center"
-                                    Background="{ThemeResource AccentFillColorDefaultBrush}"
-                                    Visibility="Collapsed" />
-                            <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="3">
-                                <icons:SymbolIcon x:Name="NavCollectionsIcon" Symbol="Bookmark" FontSize="20" HorizontalAlignment="Center" />
-                                <TextBlock x:Name="NavCollectionsLabel" Text="收藏" FontSize="11" HorizontalAlignment="Center" />
-                            </StackPanel>
-                        </Grid>
-                    </Button>
-                </StackPanel>
-                <StackPanel Grid.Row="1" Spacing="4" Padding="6,8,6,10" HorizontalAlignment="Center" VerticalAlignment="Bottom">
-                    <Button x:Name="NavNotificationsButton"
-                            Style="{StaticResource StoreRailButtonStyle}"
-                            Tag="notifications"
-                            Click="RailNav_Click"
-                            ToolTipService.ToolTip="消息"
-                            AutomationProperties.Name="消息">
-                        <Grid>
-                            <Border x:Name="NavNotificationsIndicator"
-                                    Width="3"
-                                    Height="20"
-                                    CornerRadius="2"
-                                    HorizontalAlignment="Left"
-                                    VerticalAlignment="Center"
-                                    Background="{ThemeResource AccentFillColorDefaultBrush}"
-                                    Visibility="Collapsed" />
-                            <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="3">
-                                <Grid Width="24" Height="22" HorizontalAlignment="Center">
-                                    <icons:SymbolIcon x:Name="NavNotificationsIcon" Symbol="Alert" FontSize="20" HorizontalAlignment="Center" VerticalAlignment="Center" />
-                                    <Ellipse x:Name="NavUnreadDot"
-                                             Width="6"
-                                             Height="6"
-                                             HorizontalAlignment="Right"
-                                             VerticalAlignment="Top"
-                                             Margin="0,0,0,0"
-                                             Fill="{ThemeResource AccentFillColorDefaultBrush}"
-                                             Visibility="Collapsed" />
-                                </Grid>
-                                <TextBlock x:Name="NavNotificationsLabel" Text="消息" FontSize="11" HorizontalAlignment="Center" />
-                            </StackPanel>
-                        </Grid>
-                    </Button>
-                    <Button x:Name="NavSettingsButton"
-                            Style="{StaticResource StoreRailButtonStyle}"
-                            Tag="settings"
-                            Click="RailNav_Click"
-                            ToolTipService.ToolTip="设置"
-                            AutomationProperties.Name="设置">
-                        <Grid>
-                            <Border x:Name="NavSettingsIndicator"
-                                    Width="3"
-                                    Height="20"
-                                    CornerRadius="2"
-                                    HorizontalAlignment="Left"
-                                    VerticalAlignment="Center"
-                                    Background="{ThemeResource AccentFillColorDefaultBrush}"
-                                    Visibility="Collapsed" />
-                            <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="3">
-                                <icons:SymbolIcon x:Name="NavSettingsIcon" Symbol="Settings" FontSize="20" HorizontalAlignment="Center" />
-                                <TextBlock x:Name="NavSettingsLabel" Text="设置" FontSize="11" HorizontalAlignment="Center" />
-                            </StackPanel>
-                        </Grid>
-                    </Button>
-                </StackPanel>
+                <InfoBar x:Name="WindowNotice"
+                         IsOpen="False"
+                         Visibility="Collapsed"
+                         Severity="Informational"
+                         Margin="16,8,16,0"
+                         Closed="WindowNotice_Closed" />
+                <Frame x:Name="ContentFrame" Grid.Row="1" Background="Transparent" Navigated="ContentFrame_Navigated" />
             </Grid>
-            <Border Grid.Column="1"
-                    Background="{ThemeResource LayerFillColorDefaultBrush}"
-                    BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
-                    BorderThickness="1,1,0,0"
-                    CornerRadius="8,0,0,0">
-                <Grid>
-                    <Grid.RowDefinitions>
-                        <RowDefinition Height="Auto" />
-                        <RowDefinition Height="*" />
-                    </Grid.RowDefinitions>
-                    <InfoBar x:Name="WindowNotice"
-                             IsOpen="False"
-                             Visibility="Collapsed"
-                             Severity="Informational"
-                             Margin="16,8,16,0"
-                             Closed="WindowNotice_Closed" />
-                    <Frame x:Name="ContentFrame" Grid.Row="1" Background="Transparent" Navigated="ContentFrame_Navigated" />
-                </Grid>
-            </Border>
-        </Grid>
+        </NavigationView>
     </Grid>
 </Window>

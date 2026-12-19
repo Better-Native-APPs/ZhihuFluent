@@ -27,6 +27,7 @@ public sealed partial class FeedPage : Page
     private readonly IZhihuClient _client;
     private readonly AppSettingsService _settings;
     private readonly LocalBookmarkService _bookmarks;
+    private readonly LocalHistoryService _history;
     private readonly HashSet<string> _feedIds = new(StringComparer.Ordinal);
     private readonly Dictionary<string, ZhihuVoteType> _votes = new(StringComparer.Ordinal);
     private readonly Dictionary<string, (ZhihuFeedItem Item, Button Up, Button Down, Button Bookmark)> _cardActions = new(StringComparer.Ordinal);
@@ -46,6 +47,7 @@ public sealed partial class FeedPage : Page
     private bool _hasLoadedOnce;
     private bool _pendingReload;
     private bool _settingsSubscribed;
+    private bool _historySubscribed;
     private Storyboard? _commentsStoryboard;
     private Control? _commentsPreviousFocus;
 
@@ -58,6 +60,7 @@ public sealed partial class FeedPage : Page
         _client = App.Services.GetRequiredService<IZhihuClient>();
         _settings = App.Services.GetRequiredService<AppSettingsService>();
         _bookmarks = App.Services.GetRequiredService<LocalBookmarkService>();
+        _history = App.Services.GetRequiredService<LocalHistoryService>();
         CommentsPane.CloseRequested += (_, _) => CloseComments();
         Loaded += OnLoaded;
         Unloaded += OnUnloaded;
@@ -68,19 +71,24 @@ public sealed partial class FeedPage : Page
         base.OnNavigatedTo(args);
         if (args.NavigationMode == NavigationMode.Back)
         {
+            if (_request.Kind == "history" && IsLoaded)
+            {
+                _ = LoadFeedAsync(reset: true);
+                return;
+            }
             UpdateBookmarkButtons();
             UpdateSidebarBookmarks();
-            UpdateFeedLayout();
+            UpdateSidebarVisibility();
             return;
         }
         var incoming = args.Parameter as FeedNavigationRequest ?? new FeedNavigationRequest("recommend");
-        if (!_hasLoadedOnce || incoming != _request || _feedIds.Count == 0)
+        if (!_hasLoadedOnce || incoming != _request || _feedIds.Count == 0 || incoming.Kind == "history")
         {
             _request = incoming;
             _collectionId = null;
             if (IsLoaded)
             {
-                UpdateFeedLayout();
+                UpdateSidebarVisibility();
                 _ = LoadFeedAsync(reset: true);
             }
             else _pendingReload = true;
@@ -89,7 +97,7 @@ public sealed partial class FeedPage : Page
         {
             UpdateBookmarkButtons();
             UpdateSidebarBookmarks();
-            UpdateFeedLayout();
+            UpdateSidebarVisibility();
         }
     }
 
@@ -126,13 +134,18 @@ public sealed partial class FeedPage : Page
             _settings.Changed += OnSettingsChanged;
             _settingsSubscribed = true;
         }
+        if (!_historySubscribed)
+        {
+            _history.Changed += OnHistoryChanged;
+            _historySubscribed = true;
+        }
         if (!BackToTopShadow.Receivers.Contains(FeedWorkspaceGrid))
             BackToTopShadow.Receivers.Add(FeedWorkspaceGrid);
         if (!RefreshFabShadow.Receivers.Contains(FeedWorkspaceGrid))
             RefreshFabShadow.Receivers.Add(FeedWorkspaceGrid);
         ApplyAllFeedCardTypography();
         UpdateSidebarBookmarks();
-        UpdateFeedLayout();
+        UpdateSidebarVisibility();
         if (_pendingReload || !_hasLoadedOnce)
         {
             _pendingReload = false;
@@ -147,12 +160,23 @@ public sealed partial class FeedPage : Page
             _settings.Changed -= OnSettingsChanged;
             _settingsSubscribed = false;
         }
+        if (_historySubscribed)
+        {
+            _history.Changed -= OnHistoryChanged;
+            _historySubscribed = false;
+        }
         _sidebarHotCancellation?.Cancel();
         _sidebarHotCancellation?.Dispose();
         _sidebarHotCancellation = null;
     }
 
     private void OnSettingsChanged(object? sender, EventArgs args) => DispatcherQueue.TryEnqueue(ApplyAllFeedCardTypography);
+
+    private void OnHistoryChanged(object? sender, EventArgs args) => DispatcherQueue.TryEnqueue(() =>
+    {
+        if (IsLoaded && _request.Kind == "history" && !_feedLoading)
+            _ = LoadFeedAsync(reset: true);
+    });
 
     private void ApplyFeedCardTypography(TextBlock title, TextBlock? excerpt)
     {
@@ -199,7 +223,8 @@ public sealed partial class FeedPage : Page
             HideNotice();
             EmptyFeed.Visibility = Visibility.Collapsed;
             CollectionPicker.Visibility = Visibility.Collapsed;
-            UpdateFeedLayout();
+            ClearHistoryButton.Visibility = Visibility.Collapsed;
+            UpdateSidebarVisibility();
         }
         _feedCancellation ??= new CancellationTokenSource();
         var token = _feedCancellation.Token;
@@ -216,9 +241,13 @@ public sealed partial class FeedPage : Page
             "hot" => "热榜",
             "following" => "关注",
             "collections" => "收藏夹",
+            "history" => "历史记录",
             "search" => $"搜索 · {_request.Query}",
             _ => "推荐"
         };
+        EmptyFeed.Text = _request.Kind == "history"
+            ? "还没有浏览历史，打开任意回答或文章后会自动记录"
+            : "暂时没有内容，试试点击右下角刷新或切换热榜";
         try
         {
             IReadOnlyList<ZhihuFeedItem> items;
@@ -243,6 +272,11 @@ public sealed partial class FeedPage : Page
                     var search = await _client.Search.SearchAsync(_request.Query ?? "", _offset, cancellationToken: token);
                     items = search.Items;
                     isEnd = search.IsEnd;
+                    break;
+                case "history":
+                    items = _history.Items;
+                    isEnd = true;
+                    ClearHistoryButton.Visibility = items.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
                     break;
                 case "collections":
                     if (reset) await LoadCollectionsAsync(token);
@@ -367,7 +401,7 @@ public sealed partial class FeedPage : Page
                 MinWidth = 26,
                 Height = 26,
                 Padding = new Thickness(6, 0, 6, 0),
-                CornerRadius = new CornerRadius(6),
+                CornerRadius = new CornerRadius(4),
                 Background = rankColor is { } c
                     ? new SolidColorBrush(Windows.UI.Color.FromArgb(30, c.R, c.G, c.B))
                     : ResourceBrush("SubtleFillColorSecondaryBrush"),
@@ -399,7 +433,9 @@ public sealed partial class FeedPage : Page
         {
             content.Children.Add(new Border
             {
-                Background = ResourceBrush("SubtleFillColorSecondaryBrush"),
+                Background = ResourceBrush("ControlFillColorDefaultBrush"),
+                BorderBrush = ResourceBrush("ControlStrokeColorDefaultBrush"),
+                BorderThickness = new Thickness(1),
                 CornerRadius = new CornerRadius(4),
                 Padding = new Thickness(7, 2, 7, 2),
                 HorizontalAlignment = HorizontalAlignment.Left,
@@ -484,7 +520,7 @@ public sealed partial class FeedPage : Page
             {
                 Width = 168,
                 Height = 105,
-                CornerRadius = new CornerRadius(6),
+                CornerRadius = new CornerRadius(4),
                 Background = ResourceBrush("SubtleFillColorSecondaryBrush")
             };
             Grid.SetColumn(thumbnail, 1);
@@ -703,7 +739,7 @@ public sealed partial class FeedPage : Page
             CommentsSheetHost.VerticalAlignment = VerticalAlignment.Center;
             CommentsSheetHost.Width = Math.Min(700, Math.Max(420, ActualWidth - 96));
             CommentsSheetHost.Height = Math.Min(740, Math.Max(460, ActualHeight * 0.82));
-            CommentsSheetHost.CornerRadius = new CornerRadius(12);
+            CommentsSheetHost.CornerRadius = new CornerRadius(8);
             CommentsPane.SetSheetMode(isBottomSheet: false);
         }
         else
@@ -712,7 +748,7 @@ public sealed partial class FeedPage : Page
             CommentsSheetHost.VerticalAlignment = VerticalAlignment.Bottom;
             CommentsSheetHost.Width = double.NaN;
             CommentsSheetHost.Height = Math.Max(420, ActualHeight * 0.78);
-            CommentsSheetHost.CornerRadius = new CornerRadius(16, 16, 0, 0);
+            CommentsSheetHost.CornerRadius = new CornerRadius(8, 8, 0, 0);
             CommentsPane.SetSheetMode(isBottomSheet: true);
         }
     }
@@ -865,26 +901,28 @@ public sealed partial class FeedPage : Page
         catch (Exception) { }
     }
 
-    private void UpdateFeedLayout()
+    private void UpdateSidebarVisibility()
     {
-        var width = ActualWidth;
-        var showSidebar = width >= 1180 && !string.Equals(_request.Kind, "hot", StringComparison.Ordinal);
+        var width = FeedRoot.ActualWidth > 0 ? FeedRoot.ActualWidth : ActualWidth;
+        var compact = width > 0 && width < 700;
+        // Center Feed ALWAYS stays symmetric and dead-centered at MaxWidth 960
+        FeedMainHost.Padding = compact ? new Thickness(16, 12, 16, 80) : new Thickness(24, 16, 24, 80);
+        FeedMainColumn.MaxWidth = 960;
+
+        // Only lock the 280px far-right Hot List sidebar when genuine free right margin exists:
+        // (1580 - 960) / 2 = 310px >= 280px + 30px clearance (never overlaps or shifts center)
+        var showSidebar = width >= 1580 &&
+                          !string.Equals(_request.Kind, "hot", StringComparison.Ordinal) &&
+                          !string.Equals(_request.Kind, "history", StringComparison.Ordinal);
         if (showSidebar)
         {
-            FeedSidebarCol.Width = new GridLength(358);
-            FeedSidebarScroll.Visibility = Visibility.Visible;
-            FeedMainHost.Padding = new Thickness(28, 16, 10, 80);
-            FeedMainColumn.MaxWidth = 940;
+            RightSidebarHost.Visibility = Visibility.Visible;
             UpdateSidebarBookmarks();
             _ = EnsureSidebarHotLoadedAsync();
         }
         else
         {
-            FeedSidebarCol.Width = new GridLength(0);
-            FeedSidebarScroll.Visibility = Visibility.Collapsed;
-            var compact = width > 0 && width < 700;
-            FeedMainHost.Padding = compact ? new Thickness(16, 12, 16, 80) : new Thickness(28, 16, 28, 80);
-            FeedMainColumn.MaxWidth = 1080;
+            RightSidebarHost.Visibility = Visibility.Collapsed;
         }
     }
 
@@ -945,7 +983,7 @@ public sealed partial class FeedPage : Page
                 _ => (Windows.UI.Color?)null
             };
 
-            var row = new Grid { ColumnSpacing = 10 };
+            var row = new Grid { ColumnSpacing = 8 };
             row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(22) });
             row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
 
@@ -953,7 +991,7 @@ public sealed partial class FeedPage : Page
             {
                 Width = 20,
                 Height = 20,
-                CornerRadius = new CornerRadius(5),
+                CornerRadius = new CornerRadius(4),
                 VerticalAlignment = VerticalAlignment.Top,
                 Margin = new Thickness(0, 2, 0, 0),
                 Background = rankColor is { } bg
@@ -1000,8 +1038,8 @@ public sealed partial class FeedPage : Page
             var itemBtn = new Button
             {
                 Style = ResourceStyle("FluentSubtleButtonStyle"),
-                Padding = new Thickness(6, 7, 6, 7),
-                CornerRadius = new CornerRadius(6),
+                Padding = new Thickness(6, 6, 6, 6),
+                CornerRadius = new CornerRadius(4),
                 HorizontalAlignment = HorizontalAlignment.Stretch,
                 HorizontalContentAlignment = HorizontalAlignment.Stretch,
                 Content = row
@@ -1034,7 +1072,7 @@ public sealed partial class FeedPage : Page
             {
                 Style = ResourceStyle("FluentSubtleButtonStyle"),
                 Padding = new Thickness(6, 6, 6, 6),
-                CornerRadius = new CornerRadius(6),
+                CornerRadius = new CornerRadius(4),
                 HorizontalAlignment = HorizontalAlignment.Stretch,
                 HorizontalContentAlignment = HorizontalAlignment.Left,
                 Content = new TextBlock
@@ -1054,6 +1092,19 @@ public sealed partial class FeedPage : Page
         SidebarBookmarksCard.Visibility = Visibility.Visible;
     }
 
+    private void ClearHistory_Click(object sender, RoutedEventArgs args)
+    {
+        _history.Clear();
+        _feedIds.Clear();
+        _votes.Clear();
+        _cardActions.Clear();
+        _cardTextBlocks.Clear();
+        FeedCards.Children.Clear();
+        ClearHistoryButton.Visibility = Visibility.Collapsed;
+        EmptyFeed.Text = "还没有浏览历史，打开任意回答或文章后会自动记录";
+        EmptyFeed.Visibility = Visibility.Visible;
+    }
+
     private void SidebarViewAllHot_Click(object sender, RoutedEventArgs args) =>
         App.Current.MainWindow?.SelectNavTag("hot");
 
@@ -1065,7 +1116,7 @@ public sealed partial class FeedPage : Page
 
     private void FeedRoot_SizeChanged(object sender, SizeChangedEventArgs args)
     {
-        UpdateFeedLayout();
+        UpdateSidebarVisibility();
         if (CommentsOverlay.Visibility == Visibility.Visible) UpdateCommentsSheetLayout();
     }
 

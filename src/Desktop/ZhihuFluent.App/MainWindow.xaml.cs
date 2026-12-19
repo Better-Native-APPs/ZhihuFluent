@@ -1,3 +1,4 @@
+using DevWinUI;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.UI.Input;
 using Microsoft.UI.Windowing;
@@ -17,20 +18,16 @@ using ZhihuKernel.Abstractions.Models;
 using ZhihuKernel.Abstractions.Services;
 using FluentIconVariant = FluentIcons.Common.IconVariant;
 using FluentSymbolIcon = FluentIcons.WinUI.SymbolIcon;
-using FontWeights = Microsoft.UI.Text.FontWeights;
 
 namespace ZhihuFluent.App;
 
 public sealed partial class MainWindow : Window
 {
-    private readonly record struct RailNavEntry(string Tag, Button Button, Border Indicator, FluentSymbolIcon Icon, TextBlock Label);
-
     private readonly AppSettingsService _settings;
     private readonly IZhihuAuthService _auth;
     private readonly WindowsNotificationService _notifications;
     private readonly TrayService _tray = new();
     private readonly List<string> _recentSearches = [];
-    private readonly RailNavEntry[] _railItems;
     private static readonly string[] SearchSuggestions = ["Windows 11", "人工智能", "阅读", "科技", "生活方式"];
     private XamlRoot? _titleBarRoot;
     private RectInt32[] _titleBarRegions = [];
@@ -44,24 +41,15 @@ public sealed partial class MainWindow : Window
     private TextBlock? _flyoutFollowingCount;
     private TextBlock? _flyoutFollowerCount;
     private Button? _activePageRefreshButton;
-    private string? _selectedNavTag;
     private bool _ready;
     private bool _closed;
+    private bool _suppressNavSelection;
     private bool _refreshing;
     private bool _signingOut;
 
     public MainWindow()
     {
         InitializeComponent();
-        _railItems =
-        [
-            new("recommend", NavRecommendButton, NavRecommendIndicator, NavRecommendIcon, NavRecommendLabel),
-            new("hot", NavHotButton, NavHotIndicator, NavHotIcon, NavHotLabel),
-            new("following", NavFollowingButton, NavFollowingIndicator, NavFollowingIcon, NavFollowingLabel),
-            new("collections", NavCollectionsButton, NavCollectionsIndicator, NavCollectionsIcon, NavCollectionsLabel),
-            new("notifications", NavNotificationsButton, NavNotificationsIndicator, NavNotificationsIcon, NavNotificationsLabel),
-            new("settings", NavSettingsButton, NavSettingsIndicator, NavSettingsIcon, NavSettingsLabel)
-        ];
         _settings = App.Services.GetRequiredService<AppSettingsService>();
         _auth = App.Services.GetRequiredService<IZhihuAuthService>();
         _notifications = App.Services.GetRequiredService<WindowsNotificationService>();
@@ -83,7 +71,8 @@ public sealed partial class MainWindow : Window
         ApplyAccountDisplay(_auth.CurrentUser);
         UpdateUnreadDot();
         _ready = true;
-        SelectNavTag("recommend");
+        NavView.SelectedItem = NavView.MenuItems[0];
+        UpdateNavIconVariants();
     }
 
     private async void OnRootLoaded(object sender, RoutedEventArgs args)
@@ -273,6 +262,7 @@ public sealed partial class MainWindow : Window
     private void MenuArticles_Click(object sender, RoutedEventArgs args) => OpenProfile("articles");
     private void MenuFollowing_Click(object sender, RoutedEventArgs args) => SelectNavTag("following");
     private void MenuCollections_Click(object sender, RoutedEventArgs args) => SelectNavTag("collections");
+    private void MenuHistory_Click(object sender, RoutedEventArgs args) => SelectNavTag("history");
     private void MenuSettings_Click(object sender, RoutedEventArgs args) => OpenSettings();
 
     private void OnNotificationsUpdated(object? sender, EventArgs args) =>
@@ -281,7 +271,7 @@ public sealed partial class MainWindow : Window
     private void UpdateUnreadDot()
     {
         if (_closed) return;
-        NavUnreadDot.Visibility = _notifications.UnreadCount > 0 ? Visibility.Visible : Visibility.Collapsed;
+        StoreNavigationViewItemAttach.SetShowNotificationDot(NavNotifications, _notifications.UnreadCount > 0);
     }
 
     private void OnSettingsChanged(object? sender, EventArgs args) => DispatcherQueue.TryEnqueue(ApplyTheme);
@@ -315,7 +305,7 @@ public sealed partial class MainWindow : Window
 
     public void OpenProfile(string initialTab = "answers")
     {
-        SetSelectedNavTagSilently(null);
+        SetSelectedNavItemSilently(null);
         ContentFrame.Navigate(typeof(ProfilePage), new ProfileNavigationRequest(initialTab));
         UpdateBackButton();
     }
@@ -324,28 +314,43 @@ public sealed partial class MainWindow : Window
 
     public void SelectNavTag(string tag)
     {
-        if (!_railItems.Any(item => string.Equals(item.Tag, tag, StringComparison.Ordinal))) return;
-        SetSelectedNavTagSilently(tag);
-        NavigateToRootTag(tag);
-    }
-
-    private void SetSelectedNavTagSilently(string? tag)
-    {
-        _selectedNavTag = tag;
-        UpdateRailVisualState();
-    }
-
-    private void UpdateRailVisualState()
-    {
-        var normalStyle = (Style)Application.Current.Resources["StoreRailButtonStyle"];
-        var selectedStyle = (Style)Application.Current.Resources["StoreRailSelectedButtonStyle"];
-        foreach (var entry in _railItems)
+        var item = FindNavItem(tag);
+        if (item is null) return;
+        if (ReferenceEquals(NavView.SelectedItem, item))
         {
-            var selected = string.Equals(entry.Tag, _selectedNavTag, StringComparison.Ordinal);
-            entry.Button.Style = selected ? selectedStyle : normalStyle;
-            entry.Indicator.Visibility = selected ? Visibility.Visible : Visibility.Collapsed;
-            entry.Icon.IconVariant = selected ? FluentIconVariant.Filled : FluentIconVariant.Regular;
-            entry.Label.FontWeight = selected ? FontWeights.SemiBold : FontWeights.Normal;
+            NavigateToRootTag(tag);
+            return;
+        }
+        NavView.SelectedItem = item;
+    }
+
+    private NavigationViewItem? FindNavItem(string tag) =>
+        NavView.MenuItems.OfType<NavigationViewItem>()
+            .Concat(NavView.FooterMenuItems.OfType<NavigationViewItem>())
+            .FirstOrDefault(item => string.Equals(item.Tag as string, tag, StringComparison.Ordinal));
+
+    private void SetSelectedNavItemSilently(NavigationViewItem? item)
+    {
+        if (ReferenceEquals(NavView.SelectedItem, item))
+        {
+            UpdateNavIconVariants();
+            return;
+        }
+        _suppressNavSelection = true;
+        try { NavView.SelectedItem = item; }
+        finally { _suppressNavSelection = false; }
+        UpdateNavIconVariants();
+    }
+
+    private void UpdateNavIconVariants()
+    {
+        foreach (var navItem in NavView.MenuItems.OfType<NavigationViewItem>()
+            .Concat(NavView.FooterMenuItems.OfType<NavigationViewItem>()))
+        {
+            if (navItem.Icon is FluentSymbolIcon icon)
+                icon.IconVariant = ReferenceEquals(navItem, NavView.SelectedItem)
+                    ? FluentIconVariant.Filled
+                    : FluentIconVariant.Regular;
         }
     }
 
@@ -358,15 +363,21 @@ public sealed partial class MainWindow : Window
         UpdateBackButton();
     }
 
-    private void RailNav_Click(object sender, RoutedEventArgs args)
+    private void NavView_SelectionChanged(NavigationView sender, NavigationViewSelectionChangedEventArgs args)
     {
-        if (!_ready || sender is not Button { Tag: string tag }) return;
-        if (string.Equals(tag, _selectedNavTag, StringComparison.Ordinal) && !ContentFrame.CanGoBack)
+        UpdateNavIconVariants();
+        if (!_ready || _suppressNavSelection || args.SelectedItemContainer?.Tag is not string tag) return;
+        NavigateToRootTag(tag);
+    }
+
+    private void NavView_ItemInvoked(NavigationView sender, NavigationViewItemInvokedEventArgs args)
+    {
+        if (!_ready || args.InvokedItemContainer?.Tag is not string tag) return;
+        if (ReferenceEquals(args.InvokedItemContainer, NavView.SelectedItem))
         {
-            _ = RefreshCurrentPageAsync();
-            return;
+            if (ContentFrame.CanGoBack) NavigateToRootTag(tag);
+            else _ = RefreshCurrentPageAsync();
         }
-        SelectNavTag(tag);
     }
 
     private void SearchBox_TextChanged(AutoSuggestBox sender, AutoSuggestBoxTextChangedEventArgs args)
@@ -393,7 +404,7 @@ public sealed partial class MainWindow : Window
         if (_recentSearches.Count > 12) _recentSearches.RemoveAt(_recentSearches.Count - 1);
         sender.Text = query;
         UpdateSearchSuggestions(query);
-        SetSelectedNavTagSilently(null);
+        SetSelectedNavItemSilently(null);
         ContentFrame.Navigate(typeof(FeedPage), new FeedNavigationRequest("search", query));
         UpdateBackButton();
     }
@@ -416,18 +427,18 @@ public sealed partial class MainWindow : Window
         switch (args.Content)
         {
             case SettingsPage:
-                SetSelectedNavTagSilently("settings");
+                SetSelectedNavItemSilently(FindNavItem("settings"));
                 break;
             case NotificationsPage:
-                SetSelectedNavTagSilently("notifications");
+                SetSelectedNavItemSilently(FindNavItem("notifications"));
                 break;
             case ProfilePage:
-                SetSelectedNavTagSilently(null);
+                SetSelectedNavItemSilently(null);
                 break;
             case FeedPage when args.Parameter is FeedNavigationRequest request:
-                SetSelectedNavTagSilently(string.Equals(request.Kind, "search", StringComparison.Ordinal)
+                SetSelectedNavItemSilently(string.Equals(request.Kind, "search", StringComparison.Ordinal)
                     ? null
-                    : request.Kind);
+                    : FindNavItem(request.Kind));
                 break;
         }
     }

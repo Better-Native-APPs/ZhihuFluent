@@ -37,10 +37,13 @@ public partial class App : Application
         services.AddZhihuKernel();
         services.AddSingleton<AppSettingsService>();
         services.AddSingleton<LocalBookmarkService>();
+        services.AddSingleton<LocalHistoryService>();
+        services.AddSingleton<ZhihuStickerService>();
         services.AddSingleton<WindowsNotificationService>();
         services.AddSingleton<NativeMathSvgRasterizer>();
         services.AddSingleton<NativeZhihuDocumentRenderer>();
         Services = services.BuildServiceProvider();
+        _ = Services.GetRequiredService<ZhihuStickerService>().WarmAsync();
         _auth = Services.GetRequiredService<IZhihuAuthService>();
         _auth.SessionExpired += OnSessionExpired;
     }

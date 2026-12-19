@@ -27,6 +27,7 @@ public sealed partial class QuestionPage : Page
     private readonly IZhihuClient _client;
     private readonly AppSettingsService _settings;
     private readonly LocalBookmarkService _bookmarks;
+    private readonly LocalHistoryService _history;
     private readonly NativeZhihuDocumentRenderer _renderer;
     private readonly List<ZhihuAnswerDetail> _answers = [];
     private readonly HashSet<string> _answerIds = new(StringComparer.Ordinal);
@@ -56,6 +57,7 @@ public sealed partial class QuestionPage : Page
         _client = App.Services.GetRequiredService<IZhihuClient>();
         _settings = App.Services.GetRequiredService<AppSettingsService>();
         _bookmarks = App.Services.GetRequiredService<LocalBookmarkService>();
+        _history = App.Services.GetRequiredService<LocalHistoryService>();
         _renderer = App.Services.GetRequiredService<NativeZhihuDocumentRenderer>();
         CommentsPane.CloseRequested += (_, _) => CloseComments();
         Loaded += OnLoaded;
@@ -159,6 +161,8 @@ public sealed partial class QuestionPage : Page
 
             _detail = await detailTask;
             RenderQuestionHeader();
+            if (_detail is not null)
+                RecordQuestionHistory(_detail);
 
             var page = await answersTask;
             AppendAnswers(page, token);
@@ -823,19 +827,35 @@ public sealed partial class QuestionPage : Page
     {
         if (string.IsNullOrWhiteSpace(_request.QuestionId)) return;
         var url = $"https://www.zhihu.com/question/{_request.QuestionId}";
-        var title = _detail?.Title ?? QuestionTitleText.Text;
-        var flyout = new MenuFlyout();
-        var copyLink = new MenuFlyoutItem { Text = "复制问题链接", Icon = new FluentSymbolIcon { Symbol = FluentSymbol.Copy } };
-        copyLink.Click += (_, _) => CopyLink(url);
-        var copyTitleLink = new MenuFlyoutItem { Text = "复制标题与链接", Icon = new FluentSymbolIcon { Symbol = FluentSymbol.DocumentText } };
-        copyTitleLink.Click += (_, _) => CopyLink($"{title} - 知乎\n{url}");
-        var openBrowser = new MenuFlyoutItem { Text = "在浏览器中打开", Icon = new FluentSymbolIcon { Symbol = FluentSymbol.Open } };
-        openBrowser.Click += async (_, _) => await OpenInBrowserAsync(url);
-        flyout.Items.Add(copyLink);
-        flyout.Items.Add(copyTitleLink);
-        flyout.Items.Add(new MenuFlyoutSeparator());
-        flyout.Items.Add(openBrowser);
-        flyout.ShowAt(QuestionShareButton);
+        var title = string.IsNullOrWhiteSpace(_detail?.Title) ? QuestionTitleText.Text : _detail.Title;
+        var description = _detail is not null
+            ? _client.DocumentParser.ExtractPlainText(_detail.DetailHtml, 160)
+            : null;
+        if (!WindowsShareService.TryShare(App.Current.MainWindow, title, url, description))
+            CopyLink($"{title} - 知乎\n{url}");
+    }
+
+    private void RecordQuestionHistory(ZhihuQuestionDetail detail)
+    {
+        var excerpt = _client.DocumentParser.ExtractPlainText(detail.DetailHtml, 200);
+        if (string.IsNullOrWhiteSpace(excerpt))
+            excerpt = $"{detail.AnswerCount:N0} 个回答 · {detail.FollowerCount:N0} 人关注";
+        var now = DateTimeOffset.Now;
+        _history.Record(new ZhihuFeedItem(
+            Id: $"question:{detail.Id}",
+            Kind: ZhihuContentKind.Question,
+            Title: detail.Title,
+            Excerpt: excerpt,
+            RawHtml: detail.DetailHtml,
+            QuestionId: detail.Id,
+            TargetId: detail.Id,
+            Author: new ZhihuUser("", "", "知乎问题", "", ""),
+            VoteupCount: detail.FollowerCount,
+            CommentCount: detail.AnswerCount,
+            ThanksCount: 0,
+            CreatedTime: now,
+            UpdatedTime: now,
+            Topics: detail.Topics));
     }
 
     private void ToggleDetail_Click(object sender, RoutedEventArgs args)
