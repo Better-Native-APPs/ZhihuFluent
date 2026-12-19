@@ -1,0 +1,57 @@
+using ZhihuKernel.Abstractions;
+using ZhihuKernel.Abstractions.Models;
+using ZhihuKernel.Abstractions.Services;
+using ZhihuKernel.Core.Http;
+
+namespace ZhihuKernel.Core.Services;
+
+public sealed class ZhihuContentService(ZhihuHttpSession session, IZhihuDocumentParser parser) : IZhihuContentService
+{
+    private const string AnswerInclude = "content,voteup_count,comment_count,created_time,updated_time,author,question";
+
+    public async Task<ZhihuAnswerDetail> GetAnswerAsync(string answerId, CancellationToken cancellationToken = default) =>
+        ZhihuJson.Answer(await session.GetJsonAsync($"/api/v4/answers/{Uri.EscapeDataString(answerId)}?include={AnswerInclude}",
+            cancellationToken).ConfigureAwait(false), parser);
+
+    public async Task<ZhihuPagedResult<ZhihuAnswerDetail>> GetQuestionAnswersAsync(string questionId, int offset = 0, int limit = 10, CancellationToken cancellationToken = default) =>
+        ZhihuJson.Page(await session.GetJsonAsync(
+            $"/api/v4/questions/{Uri.EscapeDataString(questionId)}/answers?include={AnswerInclude}&offset={offset}&limit={limit}&sort_by=default",
+            cancellationToken).ConfigureAwait(false), e => ZhihuJson.Answer(e, parser));
+
+    public async Task<ZhihuArticleDetail> GetArticleAsync(string articleId, CancellationToken cancellationToken = default)
+    {
+        try
+        {
+            return ZhihuJson.Article(await session.GetJsonAsync($"/api/v4/articles/{Uri.EscapeDataString(articleId)}",
+                cancellationToken).ConfigureAwait(false), parser);
+        }
+        catch (ZhihuApiException ex) when (ex.HttpStatusCode is 401 or 403 or 404)
+        {
+            return ZhihuJson.Article(await session.GetJsonAsync($"https://zhuanlan.zhihu.com/api/articles/{Uri.EscapeDataString(articleId)}",
+                cancellationToken).ConfigureAwait(false), parser);
+        }
+    }
+
+    public async Task<bool> VoteAnswerAsync(string answerId, ZhihuVoteType voteType, CancellationToken cancellationToken = default)
+    {
+        var type = voteType switch
+        {
+            ZhihuVoteType.Up => "up",
+            ZhihuVoteType.Down => "down",
+            ZhihuVoteType.Neutral => "neutral",
+            _ => throw new ArgumentOutOfRangeException(nameof(voteType))
+        };
+        await session.PostJsonAsync($"/api/v4/answers/{Uri.EscapeDataString(answerId)}/voters", new { type }, cancellationToken).ConfigureAwait(false);
+        return true;
+    }
+
+    public async Task<bool> SetFollowMemberAsync(string urlToken, bool follow, CancellationToken cancellationToken = default)
+    {
+        var url = $"/api/v4/members/{Uri.EscapeDataString(urlToken)}/followers";
+        if (follow)
+            await session.PostJsonAsync(url, new { }, cancellationToken).ConfigureAwait(false);
+        else
+            await session.DeleteAsync(url, cancellationToken).ConfigureAwait(false);
+        return true;
+    }
+}

@@ -1,0 +1,76 @@
+<Page
+    x:Class="ZhihuFluent.App.Pages.SettingsPage"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:toolkit="using:CommunityToolkit.WinUI.Controls"
+    xmlns:icons="using:FluentIcons.WinUI">
+    <ScrollViewer Padding="28,20,28,32">
+        <StackPanel Spacing="8" MaxWidth="960" HorizontalAlignment="Stretch">
+            <TextBlock Text="设置" Style="{StaticResource TitleTextBlockStyle}" Margin="0,0,0,12" />
+            <InfoBar x:Name="SettingsNotice" IsOpen="False" Severity="Error" />
+            <TextBlock Text="首页与阅读" Style="{StaticResource SectionHeaderTextStyle}" />
+            <toolkit:SettingsCard Header="首页与阅读布局" Description="选择文章如何在信息流中展开">
+                <toolkit:SettingsCard.HeaderIcon><icons:SymbolIcon Symbol="BookOpen" /></toolkit:SettingsCard.HeaderIcon>
+                <ComboBox x:Name="LayoutCombo" Width="260" SelectionChanged="SettingsControl_Changed">
+                    <ComboBoxItem Content="居中流 + 点击右栏展开" />
+                    <ComboBoxItem Content="常驻双栏" />
+                    <ComboBoxItem Content="页内展开" />
+                </ComboBox>
+            </toolkit:SettingsCard>
+            <toolkit:SettingsCard Header="外观主题" Description="Mica 窗口与不透明的安静阅读版面">
+                <toolkit:SettingsCard.HeaderIcon><icons:SymbolIcon Symbol="DarkTheme" /></toolkit:SettingsCard.HeaderIcon>
+                <ComboBox x:Name="ThemeCombo" Width="180" SelectionChanged="SettingsControl_Changed">
+                    <ComboBoxItem Content="跟随系统" />
+                    <ComboBoxItem Content="浅色" />
+                    <ComboBoxItem Content="深色" />
+                </ComboBox>
+            </toolkit:SettingsCard>
+            <toolkit:SettingsExpander Header="正文排版" Description="调整阅读舒适度" IsExpanded="True">
+                <toolkit:SettingsExpander.HeaderIcon><icons:SymbolIcon Symbol="TextFont" /></toolkit:SettingsExpander.HeaderIcon>
+                <toolkit:SettingsExpander.Items>
+                    <toolkit:SettingsCard Header="字号">
+                        <NumberBox x:Name="FontSizeBox" Minimum="12" Maximum="32" SmallChange="1"
+                                   SpinButtonPlacementMode="Inline" Width="150" ValueChanged="NumberBox_Changed" />
+                    </toolkit:SettingsCard>
+                    <toolkit:SettingsCard Header="行高">
+                        <NumberBox x:Name="LineHeightBox" Minimum="20" Maximum="60" SmallChange="2"
+                                   SpinButtonPlacementMode="Inline" Width="150" ValueChanged="NumberBox_Changed" />
+                    </toolkit:SettingsCard>
+                    <toolkit:SettingsCard Header="版心宽度" Description="窗口较小时自动适应可用空间">
+                        <NumberBox x:Name="ReadingWidthBox" Minimum="480" Maximum="1100" SmallChange="20"
+                                   SpinButtonPlacementMode="Inline" Width="150" ValueChanged="NumberBox_Changed" />
+                    </toolkit:SettingsCard>
+                    <toolkit:SettingsCard Header="使用衬线字体" Description="正文使用宋体，界面保持系统字体">
+                        <ToggleSwitch x:Name="SerifSwitch" Toggled="SettingsControl_Changed" />
+                    </toolkit:SettingsCard>
+                    <toolkit:SettingsCard Header="配图默认折叠省流" Description="点击配图卡片后才加载图片">
+                        <ToggleSwitch x:Name="CollapseImagesSwitch" Toggled="SettingsControl_Changed" />
+                    </toolkit:SettingsCard>
+                </toolkit:SettingsExpander.Items>
+            </toolkit:SettingsExpander>
+            <TextBlock Text="账号管理" Style="{StaticResource SectionHeaderTextStyle}" />
+            <toolkit:SettingsCard x:Name="AccountCard" Header="尚未登录" Description="无需登录即可浏览热榜">
+                <toolkit:SettingsCard.HeaderIcon><icons:SymbolIcon Symbol="Person" /></toolkit:SettingsCard.HeaderIcon>
+                <StackPanel Orientation="Horizontal" Spacing="8">
+                    <Button x:Name="LoginButton" Content="扫码 / Cookie 登录" Click="Login_Click" />
+                    <Button x:Name="SignOutButton" Content="退出登录" Visibility="Collapsed" Click="SignOut_Click" />
+                </StackPanel>
+            </toolkit:SettingsCard>
+            <TextBlock Text="通知与托盘" Style="{StaticResource SectionHeaderTextStyle}" />
+            <toolkit:SettingsCard Header="关闭时最小化到托盘" Description="右键托盘图标可打开窗口、刷新通知或退出">
+                <ToggleSwitch x:Name="TraySwitch" Toggled="SettingsControl_Changed" />
+            </toolkit:SettingsCard>
+            <toolkit:SettingsCard Header="Windows Toast 推送" Description="仅登录后轮询，已通知消息不会在重启后重复推送">
+                <toolkit:SettingsCard.HeaderIcon><icons:SymbolIcon Symbol="Alert" /></toolkit:SettingsCard.HeaderIcon>
+                <ToggleSwitch x:Name="ToastSwitch" Toggled="SettingsControl_Changed" />
+            </toolkit:SettingsCard>
+            <toolkit:SettingsCard Header="轮询间隔（分钟）" Description="默认 5 分钟，保守获取最近消息">
+                <NumberBox x:Name="PollIntervalBox" Minimum="2" Maximum="60" SpinButtonPlacementMode="Inline"
+                           Width="150" ValueChanged="NumberBox_Changed" />
+            </toolkit:SettingsCard>
+            <toolkit:SettingsCard Header="测试 Windows 通知">
+                <Button Content="发送测试通知" Click="TestNotification_Click" />
+            </toolkit:SettingsCard>
+        </StackPanel>
+    </ScrollViewer>
+</Page>

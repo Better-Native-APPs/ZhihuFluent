@@ -1,0 +1,79 @@
+<Window
+    x:Class="ZhihuFluent.App.MainWindow"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:icons="using:FluentIcons.WinUI"
+    Title="知阅">
+    <Grid x:Name="AppRoot" KeyDown="AppRoot_KeyDown">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="48" />
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
+        <Grid x:Name="AppTitleBar" Padding="12,0,148,0" Background="Transparent" SizeChanged="AppTitleBar_SizeChanged">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+            <Button x:Name="TitleBackButton" Width="36" Height="32" IsEnabled="False"
+                    Background="Transparent" BorderThickness="0" Click="TitleBackButton_Click"
+                    ToolTipService.ToolTip="收起阅读 (Esc)" AutomationProperties.Name="返回信息流">
+                <icons:SymbolIcon Symbol="ArrowLeft" FontSize="16" />
+            </Button>
+            <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center" Margin="8,0,20,0">
+                <icons:SymbolIcon Symbol="BookOpen" FontSize="19" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" />
+                <TextBlock Text="知阅" FontSize="14" FontWeight="SemiBold" VerticalAlignment="Center" />
+            </StackPanel>
+            <AutoSuggestBox x:Name="SearchBox" Grid.Column="2" MaxWidth="480" MinWidth="120"
+                            HorizontalAlignment="Stretch" VerticalAlignment="Center"
+                            PlaceholderText="搜索知乎，发现好问题" QueryIcon="Find" QuerySubmitted="SearchBox_QuerySubmitted"
+                            AutomationProperties.Name="搜索知乎" />
+            <StackPanel Grid.Column="3" Orientation="Horizontal" Spacing="8" Margin="16,0,0,0" VerticalAlignment="Center">
+                <Button x:Name="ThemeButton" Background="Transparent" BorderThickness="0"
+                        Click="ThemeButton_Click" ToolTipService.ToolTip="切换浅色 / 深色" AutomationProperties.Name="切换主题">
+                    <icons:SymbolIcon Symbol="DarkTheme" FontSize="18" />
+                </Button>
+                <Button x:Name="AccountButton" Content="登录" Click="AccountButton_Click" />
+            </StackPanel>
+        </Grid>
+        <NavigationView x:Name="NavView" Grid.Row="1" PaneDisplayMode="Auto" OpenPaneLength="210"
+                        IsBackButtonVisible="Collapsed" IsSettingsVisible="False"
+                        SelectionChanged="NavView_SelectionChanged">
+            <NavigationView.MenuItems>
+                <NavigationViewItem Content="推荐" Tag="recommend">
+                    <NavigationViewItem.Icon><icons:SymbolIcon Symbol="Home" /></NavigationViewItem.Icon>
+                </NavigationViewItem>
+                <NavigationViewItem Content="热榜" Tag="hot">
+                    <NavigationViewItem.Icon><icons:SymbolIcon Symbol="Fire" /></NavigationViewItem.Icon>
+                </NavigationViewItem>
+                <NavigationViewItem Content="关注" Tag="following">
+                    <NavigationViewItem.Icon><icons:SymbolIcon Symbol="People" /></NavigationViewItem.Icon>
+                </NavigationViewItem>
+                <NavigationViewItem Content="收藏夹" Tag="collections">
+                    <NavigationViewItem.Icon><icons:SymbolIcon Symbol="Bookmark" /></NavigationViewItem.Icon>
+                </NavigationViewItem>
+                <NavigationViewItem Content="消息通知" Tag="notifications">
+                    <NavigationViewItem.Icon><icons:SymbolIcon Symbol="Alert" /></NavigationViewItem.Icon>
+                    <NavigationViewItem.InfoBadge><InfoBadge x:Name="UnreadBadge" Value="0" Visibility="Collapsed" /></NavigationViewItem.InfoBadge>
+                </NavigationViewItem>
+            </NavigationView.MenuItems>
+            <NavigationView.FooterMenuItems>
+                <NavigationViewItem x:Name="AccountNavItem" Content="登录 / 账号" Tag="account">
+                    <NavigationViewItem.Icon><icons:SymbolIcon Symbol="Person" /></NavigationViewItem.Icon>
+                </NavigationViewItem>
+                <NavigationViewItem Content="设置" Tag="settings">
+                    <NavigationViewItem.Icon><icons:SymbolIcon Symbol="Settings" /></NavigationViewItem.Icon>
+                </NavigationViewItem>
+            </NavigationView.FooterMenuItems>
+            <Grid>
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="*" />
+                </Grid.RowDefinitions>
+                <InfoBar x:Name="WindowNotice" IsOpen="False" Severity="Informational" Margin="16,0,16,8" />
+                <Frame x:Name="ContentFrame" Grid.Row="1" Navigated="ContentFrame_Navigated" />
+            </Grid>
+        </NavigationView>
+    </Grid>
+</Window>

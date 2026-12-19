@@ -1,0 +1,10 @@
+<Project>
+  <PropertyGroup>
+    <LangVersion>latest</LangVersion>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Deterministic>true</Deterministic>
+    <PathMap>$(MSBuildThisFileDirectory)=/</PathMap>
+    <NoWarn>$(NoWarn);NU1507;NU1903;CS1591;MVVMTK0045</NoWarn>
+  </PropertyGroup>
+</Project>
