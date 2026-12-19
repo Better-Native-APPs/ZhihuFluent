@@ -51,7 +51,7 @@
                                     Padding="14,10"
                                     HorizontalAlignment="Stretch">
                                 <TextBlock x:Name="TypographyPreviewText"
-                                           Text="知乎Fluent · 阅读字体实时预览 — Good typography makes long-form reading effortless."
+                                           Text="ZhihuFluent · 阅读字体实时预览 — Good typography makes long-form reading effortless."
                                            TextWrapping="Wrap"
                                            Foreground="{ThemeResource TextFillColorPrimaryBrush}"
                                            AutomationProperties.AutomationId="Settings_TypographyPreview"

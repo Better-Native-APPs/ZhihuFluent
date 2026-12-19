@@ -29,6 +29,7 @@ public sealed partial class QuestionPage : Page
     private readonly AppSettingsService _settings;
     private readonly LocalBookmarkService _bookmarks;
     private readonly LocalHistoryService _history;
+    private readonly PinnedItemsService _pinnedItems;
     private readonly NativeZhihuDocumentRenderer _renderer;
     private readonly List<ZhihuAnswerDetail> _answers = [];
     private readonly HashSet<string> _answerIds = new(StringComparer.Ordinal);
@@ -61,6 +62,7 @@ public sealed partial class QuestionPage : Page
         _settings = App.Services.GetRequiredService<AppSettingsService>();
         _bookmarks = App.Services.GetRequiredService<LocalBookmarkService>();
         _history = App.Services.GetRequiredService<LocalHistoryService>();
+        _pinnedItems = App.Services.GetRequiredService<PinnedItemsService>();
         _renderer = App.Services.GetRequiredService<NativeZhihuDocumentRenderer>();
         CommentsPane.CloseRequested += (_, _) => CloseComments();
         Loaded += OnLoaded;
@@ -623,6 +625,29 @@ public sealed partial class QuestionPage : Page
         var flyout = new MenuFlyout();
         var url = $"https://www.zhihu.com/question/{_request.QuestionId}";
 
+        var pinQuestion = new MenuFlyoutItem
+        {
+            Icon = new FluentSymbolIcon { Symbol = FluentSymbol.Pin }
+        };
+        AutomationProperties.SetAutomationId(pinQuestion, "QuestionHeader_TogglePin");
+        AutomationProperties.SetAccessibilityView(pinQuestion.Icon, AccessibilityView.Raw);
+        void UpdatePinQuestion()
+        {
+            pinQuestion.Text = _pinnedItems.IsPinned($"question:{_request.QuestionId}") ? "取消固定问题" : "固定问题到顶栏";
+            AutomationProperties.SetName(pinQuestion, pinQuestion.Text);
+        }
+        UpdatePinQuestion();
+        flyout.Opening += (_, _) => UpdatePinQuestion();
+        pinQuestion.Click += (_, _) =>
+        {
+            var item = _detail is not null
+                ? PinnedItemsService.FromQuestion(_detail)
+                : PinnedItemsService.CreateFromUrl(url, QuestionTitleText.Text);
+            if (item is not null) TogglePinnedItem(item);
+        };
+        flyout.Items.Add(pinQuestion);
+        flyout.Items.Add(new MenuFlyoutSeparator());
+
         var openBrowser = new MenuFlyoutItem
         {
             Text = "在浏览器中打开",
@@ -687,12 +712,40 @@ public sealed partial class QuestionPage : Page
         };
         flyout.Items.Add(bookmarkItem);
 
+        var pinnedItem = PinnedItemsService.FromFeedItem(bookmarkTarget);
+        var pinAnswer = new MenuFlyoutItem
+        {
+            Text = _pinnedItems.IsPinned(pinnedItem.Id) ? "取消顶栏固定" : "固定回答到顶栏",
+            Icon = new FluentSymbolIcon { Symbol = FluentSymbol.Pin }
+        };
+        AutomationProperties.SetAutomationId(pinAnswer, "QuestionAnswer_TogglePin");
+        AutomationProperties.SetName(pinAnswer, pinAnswer.Text);
+        AutomationProperties.SetAccessibilityView(pinAnswer.Icon, AccessibilityView.Raw);
+        pinAnswer.Click += (_, _) => TogglePinnedItem(pinnedItem);
+        flyout.Items.Add(pinAnswer);
+
         flyout.Opening += (_, _) =>
         {
             bookmarkItem.Text = _bookmarks.Contains(bookmarkTarget) ? "取消收藏" : "收藏";
+            pinAnswer.Text = _pinnedItems.IsPinned(pinnedItem.Id) ? "取消顶栏固定" : "固定回答到顶栏";
+            AutomationProperties.SetName(pinAnswer, pinAnswer.Text);
         };
 
         return flyout;
+    }
+
+    private void TogglePinnedItem(PinnedItem item)
+    {
+        try
+        {
+            if (_pinnedItems.IsPinned(item.Id))
+            {
+                _pinnedItems.Unpin(item.Id);
+                AccessibilityAnnouncer.Announce(QuestionRoot, $"已取消顶栏固定：{item.Title}", "ZhihuFluent.Unpin");
+            }
+            else App.Current.MainWindow?.PinItemWithFeedback(item);
+        }
+        catch (Exception ex) { ShowError("固定栏未保存", ex); }
     }
 
     private ZhihuFeedItem ToBookmarkItem(ZhihuAnswerDetail answer)

@@ -515,13 +515,14 @@ public sealed class EnhancementTests
         Assert.Contains("重点", plain);
         Assert.Contains("高亮", plain);
 
-        var image = Assert.IsType<ImageBlock>(doc.Blocks[1]);
+        var image = Assert.Single(paragraph.Inlines.OfType<InlineImageInline>());
         Assert.Equal("https://pic1.zhimg.com/comment-pic.jpg", image.Url);
-        Assert.Equal("查看图片", image.Caption);
+        Assert.Equal("查看图片", image.AltText);
+        Assert.False(image.IsSticker);
         Assert.Equal(320, image.Width);
         Assert.Equal(240, image.Height);
 
-        var code = Assert.IsType<CodeBlock>(doc.Blocks[2]);
+        var code = Assert.IsType<CodeBlock>(doc.Blocks[1]);
         Assert.Equal("python", code.Language);
         Assert.Equal("def hello():\n    return 42", code.Code);
     }

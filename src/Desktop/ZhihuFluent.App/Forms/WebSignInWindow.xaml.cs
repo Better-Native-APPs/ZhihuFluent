@@ -48,7 +48,7 @@ public sealed partial class WebSignInWindow : Window
         _sawChallengePage = _initialUrl.Contains("/account/unhuman", StringComparison.OrdinalIgnoreCase);
 
         InitializeComponent();
-        Title = _challengeOnly ? "知乎Fluent · 安全验证" : "知乎Fluent · 网页辅助登录";
+        Title = _challengeOnly ? "ZhihuFluent · 安全验证" : "ZhihuFluent · 网页辅助登录";
         TitleBarHintText.Text = _challengeOnly
             ? "完成一次人机验证后将自动返回客户端继续扫码登录"
             : "完成登录后将自动同步账号并返回客户端";

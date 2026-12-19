@@ -29,6 +29,7 @@ public sealed partial class FeedPage : Page
     private readonly AppSettingsService _settings;
     private readonly LocalBookmarkService _bookmarks;
     private readonly LocalHistoryService _history;
+    private readonly PinnedItemsService _pinnedItems;
     private readonly HashSet<string> _feedIds = new(StringComparer.Ordinal);
     private readonly Dictionary<string, ZhihuVoteType> _votes = new(StringComparer.Ordinal);
     private readonly Dictionary<string, (ZhihuFeedItem Item, Button Up, Button Down, Button Bookmark)> _cardActions = new(StringComparer.Ordinal);
@@ -62,6 +63,7 @@ public sealed partial class FeedPage : Page
         _settings = App.Services.GetRequiredService<AppSettingsService>();
         _bookmarks = App.Services.GetRequiredService<LocalBookmarkService>();
         _history = App.Services.GetRequiredService<LocalHistoryService>();
+        _pinnedItems = App.Services.GetRequiredService<PinnedItemsService>();
         CommentsPane.CloseRequested += (_, _) => CloseComments();
         Loaded += OnLoaded;
         Unloaded += OnUnloaded;
@@ -681,12 +683,54 @@ public sealed partial class FeedPage : Page
         bookmarkItem.Click += (_, _) => ToggleBookmark(item);
         flyout.Items.Add(bookmarkItem);
 
+        var pinnedItem = PinnedItemsService.FromFeedItem(item);
+        var pinItem = new MenuFlyoutItem
+        {
+            Text = _pinnedItems.IsPinned(pinnedItem.Id) ? "取消顶栏固定" : "固定到顶栏",
+            Icon = new FluentSymbolIcon { Symbol = FluentSymbol.Pin }
+        };
+        AutomationProperties.SetAutomationId(pinItem, "FeedCard_TogglePin");
+        AutomationProperties.SetName(pinItem, pinItem.Text);
+        AutomationProperties.SetAccessibilityView(pinItem.Icon, AccessibilityView.Raw);
+        pinItem.Click += (_, _) => TogglePinnedItem(pinnedItem);
+        flyout.Items.Add(pinItem);
+
+        if (!string.IsNullOrWhiteSpace(item.Author.UrlToken))
+        {
+            var pinAuthor = new MenuFlyoutItem
+            {
+                Text = "固定作者到顶栏",
+                Icon = new FluentSymbolIcon { Symbol = FluentSymbol.Person }
+            };
+            AutomationProperties.SetAutomationId(pinAuthor, "FeedCard_PinAuthor");
+            AutomationProperties.SetName(pinAuthor, $"固定作者 {item.Author.Name} 到顶栏");
+            AutomationProperties.SetAccessibilityView(pinAuthor.Icon, AccessibilityView.Raw);
+            pinAuthor.Click += (_, _) => App.Current.MainWindow?.PinItemWithFeedback(PinnedItemsService.FromUser(item.Author));
+            flyout.Items.Add(pinAuthor);
+        }
+
         flyout.Opening += (_, _) =>
         {
             bookmarkItem.Text = _bookmarks.Contains(item) ? "取消收藏" : "收藏";
+            pinItem.Text = _pinnedItems.IsPinned(pinnedItem.Id) ? "取消顶栏固定" : "固定到顶栏";
+            AutomationProperties.SetName(pinItem, pinItem.Text);
         };
 
         return flyout;
+    }
+
+    private void TogglePinnedItem(PinnedItem item)
+    {
+        try
+        {
+            if (_pinnedItems.IsPinned(item.Id))
+            {
+                _pinnedItems.Unpin(item.Id);
+                AccessibilityAnnouncer.Announce(FeedRoot, $"已取消顶栏固定：{item.Title}", "ZhihuFluent.Unpin");
+            }
+            else App.Current.MainWindow?.PinItemWithFeedback(item);
+        }
+        catch (Exception ex) { ShowError("固定栏未保存", ex); }
     }
 
     private void NavigateToItem(ZhihuFeedItem item)

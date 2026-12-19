@@ -1,3 +1,5 @@
+using System.Runtime.InteropServices;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.UI;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
@@ -11,11 +13,14 @@ using Microsoft.UI.Xaml.Media.Animation;
 using Microsoft.UI.Xaml.Shapes;
 using Windows.ApplicationModel.DataTransfer;
 using Windows.Foundation;
+using Windows.Media.Core;
+using Windows.Media.Playback;
 using Windows.UI;
 using Windows.UI.Text;
 using Windows.UI.ViewManagement;
 using ZhihuFluent.App.Services;
 using ZhihuKernel.Abstractions.Models;
+using ZhihuKernel.Abstractions.Services;
 using ZhihuKernel.Core.Parsing;
 using FluentIconVariant = FluentIcons.Common.IconVariant;
 using FluentSymbol = FluentIcons.Common.Symbol;
@@ -78,6 +83,7 @@ public sealed class NativeZhihuDocumentRenderer(
     }
 
     private static readonly FontFamily CodeFontFamily = new("Cascadia Code, Consolas, Courier New");
+    private static bool _imageLightboxOpen;
 
     public StackPanel Render(ZhihuDocument document)
     {
@@ -155,6 +161,7 @@ public sealed class NativeZhihuDocumentRenderer(
         OrderedListBlock orderedList => RenderList(true, orderedList.StartNumber, orderedList.Items, options, segments),
         TaskListBlock taskList => RenderTaskList(taskList, options, segments),
         ImageBlock image => RenderImage(image, options),
+        VideoBlock video => RenderVideo(video, options),
         TableBlock table => RenderTable(table, options),
         RichTableBlock richTable => RenderRichTable(richTable, options),
         LinkCardBlock link => RenderLinkCard(link, options),
@@ -1011,6 +1018,24 @@ public sealed class NativeZhihuDocumentRenderer(
                     hyperlink.Click += (_, _) => _ = ZhihuLinkRouter.OpenUrlAsync(resolvedUrl);
                     target.Add(hyperlink);
                     break;
+                case MentionInline mention:
+                    if (highlightCursor is not null)
+                        highlightCursor.Offset += mention.DisplayText.Length;
+                    target.Add(RenderMention(mention, inHyperlink));
+                    break;
+                case InlineImageInline inlineImage:
+                    if (highlightCursor is not null)
+                        highlightCursor.Offset += (inlineImage.AltText ?? "").Length;
+                    if (inHyperlink)
+                        target.Add(new Run { Text = inlineImage.AltText ?? "" });
+                    else
+                        target.Add(new InlineUIContainer
+                        {
+                            Child = inlineImage.IsSticker
+                                ? CreateInlineStickerImage(inlineImage.AltText ?? "表情", inlineImage.Url, options.FontSize, inlineImage.Width)
+                                : RenderCommentImage(inlineImage)
+                        });
+                    break;
                 case MathInline equation:
                     if (highlightCursor is not null)
                         highlightCursor.Offset += equation.Tex.Length;
@@ -1125,9 +1150,6 @@ public sealed class NativeZhihuDocumentRenderer(
             return;
         }
 
-        if (!stickers.HasLoaded)
-            _ = stickers.WarmAsync();
-
         var segmentStart = 0;
         var scanPos = 0;
         while (scanPos < text.Length)
@@ -1177,49 +1199,205 @@ public sealed class NativeZhihuDocumentRenderer(
             target.Add(new Run { Text = text[segmentStart..] });
     }
 
-    private Image CreateInlineStickerImage(string placeholder, string stickerUrl, double fontSize)
+    private static Inline RenderMention(MentionInline mention, bool inHyperlink)
     {
-        var stickerSize = Math.Clamp(Math.Round(fontSize * 1.12), 15, 20);
+        var run = new Run { Text = mention.DisplayText };
+        var accent = ResourceBrush("AccentTextFillColorPrimaryBrush");
+        if (!inHyperlink && mention.Url is { Length: > 0 } url)
+        {
+            var link = new Hyperlink
+            {
+                Foreground = accent,
+                UnderlineStyle = UnderlineStyle.None,
+                FontWeight = FontWeights.SemiBold
+            };
+            link.Inlines.Add(run);
+            link.Click += (_, _) => _ = ZhihuLinkRouter.OpenUrlAsync(url);
+            return link;
+        }
+
+        var span = new Span { Foreground = accent, FontWeight = FontWeights.SemiBold };
+        span.Inlines.Add(run);
+        return span;
+    }
+
+    private Border CreateInlineStickerImage(string placeholder, string stickerUrl, double fontSize, int width = 0)
+    {
+        var stickerSize = width >= 80 ? 72 : Math.Clamp(Math.Round(fontSize * 1.45), 24, 48);
         var image = new Image
         {
             Width = stickerSize,
             Height = stickerSize,
-            Margin = new Thickness(1, 0, 1, -3),
             VerticalAlignment = VerticalAlignment.Center,
             Stretch = Stretch.Uniform,
             UseLayoutRounding = true
         };
         ToolTipService.SetToolTip(image, placeholder);
         AutomationProperties.SetName(image, placeholder);
-        _ = HydrateStickerImageAsync(image, placeholder, stickerUrl);
-        return image;
+        AttachImageLoad(image, token => HydrateStickerImageAsync(placeholder, stickerUrl, token));
+        return new Border
+        {
+            CornerRadius = new CornerRadius(4),
+            Margin = new Thickness(1, 0, 1, -2),
+            Child = image
+        };
     }
 
-    private async Task HydrateStickerImageAsync(Image image, string placeholder, string stickerUrl)
+    private async Task<ImageSource?> HydrateStickerImageAsync(string placeholder, string stickerUrl, CancellationToken token)
     {
         try
         {
-            if (stickers is not null && stickers.TryGetStickerBytes(placeholder, out var cachedBytes))
-            {
-                image.Source = await BitmapImageFactory.FromBytesAsync(cachedBytes);
-                return;
-            }
+            if (stickers is not null && stickers.TryGetStickerUrl(placeholder, out var mappedUrl) &&
+                mappedUrl == stickerUrl && stickers.TryGetStickerBytes(placeholder, out var cachedBytes))
+                return await BitmapImageFactory.FromBytesAsync(cachedBytes);
 
             if (ZhihuStickerService.TryDecodeDataUri(stickerUrl, out var inlineBytes))
-            {
-                image.Source = await BitmapImageFactory.FromBytesAsync(inlineBytes);
-                return;
-            }
+                return await BitmapImageFactory.FromBytesAsync(inlineBytes);
 
-            // Keep native full resolution (maxDecodeWidth: 0) so HiDPI downsamples razor-sharply.
-            var loaded = await ZhihuImageLoader.LoadAsync(stickerUrl, 0, CancellationToken.None);
-            if (loaded is not null)
-                image.Source = loaded;
+            return await ZhihuImageLoader.LoadAsync(stickerUrl, 192, token);
         }
         catch
         {
-            // Keep placeholder tooltip intact if sticker hydration fails.
+            return null;
         }
+    }
+
+    private static void AttachImageLoad(Image image, Func<CancellationToken, Task<ImageSource?>> load, Action? onLoaded = null)
+    {
+        CancellationTokenSource? pending = null;
+        image.Loaded += async (_, _) =>
+        {
+            if (image.Source is not null || pending is not null)
+                return;
+            using var request = new CancellationTokenSource();
+            pending = request;
+            try
+            {
+                var source = await load(request.Token);
+                if (!request.IsCancellationRequested && source is not null)
+                {
+                    image.Source = source;
+                    onLoaded?.Invoke();
+                }
+            }
+            finally
+            {
+                if (ReferenceEquals(pending, request))
+                    pending = null;
+            }
+        };
+        image.Unloaded += (_, _) =>
+        {
+            pending?.Cancel();
+            pending = null;
+        };
+    }
+
+    private static Button RenderCommentImage(InlineImageInline photo)
+    {
+        var caption = string.IsNullOrWhiteSpace(photo.AltText) ? "查看图片" : photo.AltText;
+        var thumbnail = new Image { MaxWidth = 180, MaxHeight = 140, Stretch = Stretch.Uniform };
+        AutomationProperties.SetAccessibilityView(thumbnail, AccessibilityView.Raw);
+        var placeholder = new TextBlock
+        {
+            Text = caption,
+            TextTrimming = TextTrimming.CharacterEllipsis,
+            Margin = new Thickness(10, 6, 10, 6)
+        };
+        var button = new Button
+        {
+            MaxWidth = 180,
+            MaxHeight = 140,
+            CornerRadius = new CornerRadius(6),
+            Padding = new Thickness(0),
+            BorderThickness = new Thickness(0),
+            Margin = new Thickness(2, 2, 2, 0),
+            Content = new Grid { Children = { thumbnail, placeholder } },
+            ContextFlyout = new MenuFlyout
+            {
+                Items =
+                {
+                    CreateContextItem("复制图片链接", FluentSymbol.Copy, () => { CopyToClipboard(photo.Url); return Task.CompletedTask; }),
+                    CreateContextItem("在浏览器中打开", FluentSymbol.Open, () => OpenExternalAsync(photo.Url))
+                }
+            }
+        };
+        AutomationProperties.SetName(button, caption);
+        AttachImageLoad(thumbnail, token => ZhihuImageLoader.LoadAsync(photo.Url, 360, token),
+            () => placeholder.Visibility = Visibility.Collapsed);
+        button.Click += async (_, _) => await ShowImageLightboxAsync(button, photo.Url, caption);
+        return button;
+    }
+
+    private static async Task ShowImageLightboxAsync(Button anchor, string url, string caption)
+    {
+        if (_imageLightboxOpen || anchor.XamlRoot is not { } root)
+            return;
+        _imageLightboxOpen = true;
+        anchor.IsEnabled = false;
+        try
+        {
+            var image = new Image
+            {
+                MaxWidth = Math.Min(1000, Math.Max(180, root.Size.Width - 96)),
+                MaxHeight = Math.Min(720, Math.Max(140, root.Size.Height - 160)),
+                Stretch = Stretch.Uniform
+            };
+            AutomationProperties.SetName(image, caption);
+            var loading = new ProgressRing { IsActive = true, Width = 28, Height = 28 };
+            AutomationProperties.SetName(loading, "正在加载原图");
+            var preview = new Border { MinHeight = 120, Child = loading };
+            var lightbox = new ContentDialog { XamlRoot = root, Title = caption, CloseButtonText = "关闭", Content = preview };
+            using var cancellation = new CancellationTokenSource();
+            var token = cancellation.Token;
+            lightbox.Closed += (_, _) => cancellation.Cancel();
+            preview.Loaded += async (_, _) =>
+            {
+                var source = await ZhihuImageLoader.LoadAsync(url, 1600, token);
+                if (token.IsCancellationRequested)
+                    return;
+                loading.IsActive = false;
+                if (source is null)
+                {
+                    var open = new Button { Content = "图片加载失败 · 在浏览器中打开" };
+                    open.Click += async (_, _) => await OpenExternalAsync(url);
+                    preview.Child = open;
+                }
+                else
+                {
+                    image.Source = source;
+                    preview.Child = image;
+                }
+            };
+            void OnAnchorUnloaded(object sender, RoutedEventArgs args) => lightbox.Hide();
+            anchor.Unloaded += OnAnchorUnloaded;
+            try
+            {
+                await lightbox.ShowAsync();
+            }
+            finally
+            {
+                anchor.Unloaded -= OnAnchorUnloaded;
+            }
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or COMException)
+        {
+            App.Current.MainWindow?.ShowNotice("无法打开图片", "请重试或从右键菜单在浏览器中打开。");
+        }
+        finally
+        {
+            anchor.IsEnabled = true;
+            _imageLightboxOpen = false;
+        }
+    }
+
+    private static MenuFlyoutItem CreateContextItem(string label, FluentSymbol symbol, Func<Task> action)
+    {
+        var icon = new FluentSymbolIcon { Symbol = symbol };
+        AutomationProperties.SetAccessibilityView(icon, AccessibilityView.Raw);
+        var item = new MenuFlyoutItem { Text = label, Icon = icon };
+        item.Click += async (_, _) => await action();
+        return item;
     }
 
     private UIElement RenderHighlightChip(IReadOnlyList<ZhihuInline> children, RenderOptions options)
@@ -1768,6 +1946,285 @@ public sealed class NativeZhihuDocumentRenderer(
         };
     }
 
+    private static UIElement RenderVideo(VideoBlock video, RenderOptions options)
+    {
+        var title = string.IsNullOrWhiteSpace(video.Title) ? "知乎视频" : video.Title;
+        var sourceUrl = video.SourceUrl ?? video.DirectPlayUrl ??
+            $"https://www.zhihu.com/video/{Uri.EscapeDataString(video.VideoId)}";
+        var slate = new SolidColorBrush(Color.FromArgb(255, 26, 29, 36));
+        var white = new SolidColorBrush(Colors.White);
+        var card = new Border
+        {
+            MaxWidth = 720,
+            MinHeight = 320,
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            Background = ResourceBrush("CardBackgroundFillColorDefaultBrush"),
+            BorderBrush = ResourceBrush("CardStrokeColorDefaultBrush"),
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(10)
+        };
+
+        var poster = new Image { Stretch = Stretch.UniformToFill };
+        AutomationProperties.SetAccessibilityView(poster, AccessibilityView.Raw);
+        if (!string.IsNullOrWhiteSpace(video.PosterUrl))
+            AttachImageLoad(poster, token => ZhihuImageLoader.LoadAsync(video.PosterUrl, 1440, token));
+
+        var playIcon = new FluentSymbolIcon { Symbol = FluentSymbol.Play, FontSize = 27, Foreground = white };
+        AutomationProperties.SetAccessibilityView(playIcon, AccessibilityView.Raw);
+        var playButton = new Button
+        {
+            Content = playIcon,
+            Width = 64,
+            Height = 64,
+            Padding = new Thickness(0),
+            CornerRadius = new CornerRadius(32),
+            Background = new SolidColorBrush(Color.FromArgb(154, 16, 19, 26)),
+            BorderBrush = new SolidColorBrush(Color.FromArgb(125, 255, 255, 255)),
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        AutomationProperties.SetAutomationId(playButton, "DocumentVideo_Play");
+        AutomationProperties.SetName(playButton, "播放视频");
+        ToolTipService.SetToolTip(playButton, "播放视频");
+
+        var titleRow = new Grid { ColumnSpacing = 10 };
+        titleRow.ColumnDefinitions.Add(new ColumnDefinition());
+        titleRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        titleRow.Children.Add(new TextBlock
+        {
+            Text = title,
+            FontFamily = options.ReadingFont,
+            FontWeight = FontWeights.SemiBold,
+            Foreground = white,
+            TextTrimming = TextTrimming.CharacterEllipsis,
+            VerticalAlignment = VerticalAlignment.Center
+        });
+        var badge = new Border
+        {
+            Background = new SolidColorBrush(Color.FromArgb(44, 255, 255, 255)),
+            CornerRadius = new CornerRadius(4),
+            Padding = new Thickness(7, 3, 7, 3),
+            Child = new TextBlock { Text = "知乎视频", FontSize = 11, Foreground = white }
+        };
+        Grid.SetColumn(badge, 1);
+        titleRow.Children.Add(badge);
+        var overlay = new Border
+        {
+            VerticalAlignment = VerticalAlignment.Bottom,
+            Padding = new Thickness(14, 16, 14, 10),
+            Background = new LinearGradientBrush
+            {
+                StartPoint = new Point(0.5, 0),
+                EndPoint = new Point(0.5, 1),
+                GradientStops =
+                {
+                    new GradientStop { Color = Color.FromArgb(0, 16, 19, 26), Offset = 0 },
+                    new GradientStop { Color = Color.FromArgb(222, 16, 19, 26), Offset = 1 }
+                }
+            },
+            Child = titleRow
+        };
+        var previewSurface = new Grid
+        {
+            Height = 320,
+            VerticalAlignment = VerticalAlignment.Center,
+            Children = { poster, overlay, playButton }
+        };
+        var preview = new Border { Background = slate, Child = previewSurface };
+        card.Child = preview;
+        card.SizeChanged += (_, e) => previewSurface.Height = Math.Max(0, e.NewSize.Width - 2) * 9 / 16;
+
+        CancellationTokenSource? resolution = null;
+        Action? releasePlayer = null;
+
+        async Task PlayAsync()
+        {
+            if (!card.IsLoaded || resolution is not null)
+                return;
+            if (releasePlayer is not null && card.Child is MediaPlayerElement currentPlayer)
+            {
+                try { currentPlayer.MediaPlayer.Play(); }
+                catch (COMException) { ShowError("视频播放失败，请重试或在浏览器中打开。"); }
+                return;
+            }
+
+            using var request = new CancellationTokenSource();
+            resolution = request;
+            var token = request.Token;
+            var loadingMessage = new TextBlock { Text = "正在解析视频流…", HorizontalAlignment = HorizontalAlignment.Center };
+            AutomationProperties.SetLiveSetting(loadingMessage, AutomationLiveSetting.Polite);
+            card.Child = new StackPanel
+            {
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center,
+                Spacing = 10,
+                Children = { new ProgressRing { IsActive = true, Width = 24, Height = 24 }, loadingMessage }
+            };
+
+            try
+            {
+                var playUrl = video.DirectPlayUrl;
+                if (string.IsNullOrWhiteSpace(playUrl))
+                {
+                    var content = App.Services.GetRequiredService<IZhihuContentService>();
+                    playUrl = (await content.GetVideoStreamAsync(video.VideoId, token))?.PlayUrl;
+                }
+                token.ThrowIfCancellationRequested();
+                if (!Uri.TryCreate(playUrl, UriKind.Absolute, out var uri) || uri.Scheme is not ("http" or "https"))
+                {
+                    ShowError("没有找到可播放的视频流。");
+                    return;
+                }
+
+                var playerElement = new MediaPlayerElement
+                {
+                    AreTransportControlsEnabled = true,
+                    HorizontalAlignment = HorizontalAlignment.Stretch,
+                    Height = 405,
+                    Stretch = Stretch.Uniform,
+                    PosterSource = poster.Source,
+                    TransportControls = new MediaTransportControls { IsCompact = false, IsZoomButtonVisible = false }
+                };
+                AutomationProperties.SetName(playerElement, title);
+                var player = new MediaPlayer { AutoPlay = true };
+                MediaSource? mediaSource = null;
+                var released = false;
+                var dispatcher = card.DispatcherQueue;
+
+                void OnMediaFailed(MediaPlayer sender, MediaPlayerFailedEventArgs args) =>
+                    dispatcher.TryEnqueue(() =>
+                    {
+                        if (!released && card.IsLoaded)
+                            ShowError("视频播放失败，请重试或在浏览器中打开。");
+                    });
+
+                void ReleasePlayer()
+                {
+                    if (released)
+                        return;
+                    released = true;
+                    releasePlayer = null;
+                    player.MediaFailed -= OnMediaFailed;
+                    try
+                    {
+                        player.Pause();
+                    }
+                    catch (COMException)
+                    {
+                        // A failed media session may no longer accept playback commands.
+                    }
+                    finally
+                    {
+                        try
+                        {
+                            playerElement.SetMediaPlayer(null);
+                        }
+                        catch (COMException)
+                        {
+                            // Disposing the owned player still stops playback when its view is tearing down.
+                        }
+                        finally
+                        {
+                            player.Dispose();
+                            mediaSource?.Dispose();
+                        }
+                    }
+                }
+
+                releasePlayer = ReleasePlayer;
+                player.MediaFailed += OnMediaFailed;
+                playerElement.Unloaded += (_, _) =>
+                {
+                    if (released)
+                        return;
+                    CancelResolution();
+                    ReleasePlayer();
+                };
+                playerElement.SetMediaPlayer(player);
+                playerElement.AutoPlay = true;
+                mediaSource = MediaSource.CreateFromUri(uri);
+                playerElement.Source = mediaSource;
+                card.Child = playerElement;
+            }
+            catch (OperationCanceledException) when (token.IsCancellationRequested) { }
+            catch (Exception)
+            {
+                if (!token.IsCancellationRequested)
+                    ShowError("无法加载视频，请重试或在浏览器中打开。");
+            }
+            finally
+            {
+                if (ReferenceEquals(resolution, request))
+                    resolution = null;
+            }
+        }
+
+        void CancelResolution()
+        {
+            resolution?.Cancel();
+            resolution = null;
+        }
+
+        void ShowError(string message)
+        {
+            releasePlayer?.Invoke();
+            var text = new TextBlock { Text = message, TextWrapping = TextWrapping.Wrap, TextAlignment = TextAlignment.Center };
+            AutomationProperties.SetLiveSetting(text, AutomationLiveSetting.Polite);
+            var retry = new Button { Content = "重试" };
+            retry.Click += async (_, _) => await PlayAsync();
+            var browser = new Button { Content = "在浏览器中打开" };
+            browser.Click += async (_, _) => await OpenExternalAsync(sourceUrl);
+            card.Child = new StackPanel
+            {
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(12),
+                Spacing = 10,
+                Children =
+                {
+                    text,
+                    new StackPanel
+                    {
+                        Orientation = Orientation.Horizontal,
+                        HorizontalAlignment = HorizontalAlignment.Center,
+                        Spacing = 8,
+                        Children = { retry, browser }
+                    }
+                }
+            };
+        }
+
+        var pin = CreateContextItem("固定视频到顶栏", FluentSymbol.Pin, () =>
+        {
+            if (PinnedItemsService.CreateFromUrl(sourceUrl, title) is { } item)
+                App.Current.MainWindow?.PinItemWithFeedback(item);
+            return Task.CompletedTask;
+        });
+        pin.IsEnabled = PinnedItemsService.CreateFromUrl(sourceUrl, title) is not null;
+        card.ContextFlyout = new MenuFlyout
+        {
+            Items =
+            {
+                CreateContextItem("播放视频", FluentSymbol.Play, PlayAsync),
+                CreateContextItem("在浏览器中打开", FluentSymbol.Open, () => OpenExternalAsync(sourceUrl)),
+                pin,
+                CreateContextItem("复制视频链接", FluentSymbol.Copy, () => { CopyToClipboard(sourceUrl); return Task.CompletedTask; })
+            }
+        };
+        playButton.Click += async (_, _) => await PlayAsync();
+        card.Unloaded += (_, _) =>
+        {
+            CancelResolution();
+            releasePlayer?.Invoke();
+        };
+        card.Loaded += (_, _) =>
+        {
+            if (resolution is null && releasePlayer is null && card.Child != preview)
+                card.Child = preview;
+        };
+        return card;
+    }
+
     private UIElement RenderImage(ImageBlock block, RenderOptions options)
     {
         var resolvedUrl = UnwrapZhihuLink(block.Url);
@@ -2081,19 +2538,40 @@ public sealed class NativeZhihuDocumentRenderer(
         layout.Children.Add(openGlyph);
 
         var flyout = new MenuFlyout();
-        var openInBrowser = new MenuFlyoutItem
+        var openLink = new MenuFlyoutItem
         {
-            Text = "在浏览器中打开",
+            Text = "打开链接",
             Icon = new FluentSymbolIcon { Symbol = FluentSymbol.Open }
         };
-        openInBrowser.Click += async (_, _) => await OpenExternalAsync(resolvedUrl);
+        AutomationProperties.SetAutomationId(openLink, "DocumentLinkCard_Open");
+        AutomationProperties.SetName(openLink, "打开链接");
+        AutomationProperties.SetAccessibilityView(openLink.Icon, AccessibilityView.Raw);
+        openLink.Click += async (_, _) => await ZhihuLinkRouter.OpenUrlAsync(resolvedUrl);
+        var pinLink = new MenuFlyoutItem
+        {
+            Text = "固定链接到顶栏",
+            Icon = new FluentSymbolIcon { Symbol = FluentSymbol.Pin },
+            IsEnabled = PinnedItemsService.CreateFromUrl(link.Url, link.Title) is not null
+        };
+        AutomationProperties.SetAutomationId(pinLink, "DocumentLinkCard_Pin");
+        AutomationProperties.SetName(pinLink, $"固定链接到顶栏：{displayTitle}");
+        AutomationProperties.SetAccessibilityView(pinLink.Icon, AccessibilityView.Raw);
+        pinLink.Click += (_, _) =>
+        {
+            if (PinnedItemsService.CreateFromUrl(link.Url, link.Title) is { } item)
+                App.Current.MainWindow?.PinItemWithFeedback(item);
+        };
         var copyLink = new MenuFlyoutItem
         {
             Text = "复制链接",
             Icon = new FluentSymbolIcon { Symbol = FluentSymbol.Copy }
         };
+        AutomationProperties.SetAutomationId(copyLink, "DocumentLinkCard_Copy");
+        AutomationProperties.SetName(copyLink, "复制链接");
+        AutomationProperties.SetAccessibilityView(copyLink.Icon, AccessibilityView.Raw);
         copyLink.Click += (_, _) => CopyToClipboard(resolvedUrl);
-        flyout.Items.Add(openInBrowser);
+        flyout.Items.Add(openLink);
+        flyout.Items.Add(pinLink);
         flyout.Items.Add(copyLink);
 
         var button = new Button
@@ -2209,6 +2687,8 @@ public sealed class NativeZhihuDocumentRenderer(
         FootnoteRefInline footnote => $"[{footnote.Label}]",
         CodeInline code => code.Code,
         LinkInline link => PlainText(link.Children),
+        MentionInline mention => mention.DisplayText,
+        InlineImageInline inlineImage => inlineImage.AltText ?? "",
         MathInline equation => equation.Tex,
         ImageInline img => img.Alt ?? "",
         LineBreakInline => "\n",

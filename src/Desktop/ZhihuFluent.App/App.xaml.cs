@@ -40,6 +40,7 @@ public partial class App : Application
         var services = new ServiceCollection();
         services.AddZhihuKernel();
         services.AddSingleton<AppSettingsService>();
+        services.AddSingleton<PinnedItemsService>();
         services.AddSingleton<LocalBookmarkService>();
         services.AddSingleton<LocalHistoryService>();
         services.AddSingleton<ZhihuStickerService>();

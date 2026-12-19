@@ -158,7 +158,7 @@ public sealed class WindowsNotificationService : IDisposable
         try
         {
             AppNotificationManager.Default.Show(new AppNotificationBuilder()
-                .AddText("知乎Fluent").AddText("这是一条 Windows 原生测试通知。").AddArgument("test", "1").BuildNotification());
+                .AddText("ZhihuFluent").AddText("这是一条 Windows 原生测试通知。").AddArgument("test", "1").BuildNotification());
             return true;
         }
         catch (Exception ex)

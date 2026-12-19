@@ -11,8 +11,15 @@ namespace ZhihuKernel.Core.Parsing;
 public sealed class ZhihuHtmlDocumentParser : IZhihuDocumentParser
 {
     private static readonly Regex HtmlBlockTagRegex = new(
-        @"<(?:p|div|h[1-6]|ul|ol|pre|blockquote|figure|table|br|details|section|article|hr)(?=[\s>/])",
+        @"<(?:p|div|h[1-6]|ul|ol|pre|blockquote|figure|table|br|details|section|article|hr|a|img|iframe|video)(?=[\s>/])",
         RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+    private const string VideoSelector = "video,iframe,a.video-box,[data-draft-type='video'],[data-lens-id],[data-video-id],.RichText-video";
+    private static readonly Uri ZhihuWebRoot = new("https://www.zhihu.com/");
+    private static readonly Regex VideoPathRegex = new(@"/(?:video|zvideo)/([0-9]+)(?:/|$)", RegexOptions.IgnoreCase | RegexOptions.Compiled);
+    private static readonly Regex MentionRegex = new(
+        @"(?:^|(?<=[\s、。，！？；：〈〉《》「」『』【】（）“”‘’…—]))@[\p{L}\p{N}_\-·]{1,24}(?![\p{L}\p{N}_\-·])",
+        RegexOptions.Compiled);
 
     private static readonly Regex MarkdownSyntaxRegex = new(
         @"(?:^\s*(?:```|~~~)|^\s*#{1,6}\s+\S|^\s*>\s*\S|^\s*[-*+]\s+\S|^\s*\d+\.\s+\S|^\s*\$\$|^\[\^[^\s\]]+\]:\s+\S|^\s*(?:(?:\*\s*){3,}|(?:-\s*){3,}|(?:_\s*){3,})$|^\s*\|?.+\|.+\r?\n\s*\|?[\s:]*-{1,}[\s:]*(?:\|[\s:]*-{1,}[\s:]*)+\|?\s*$|\*\*[^*\r\n]+\*\*|(?<![\p{L}\p{N}])__[^_\r\n]+__(?![\p{L}\p{N}])|~~[^~\r\n]+~~|==[^=\r\n]+==|`[^`\r\n]+`|!?\[[^\]\r\n]+\]\([^\s)\r\n]+\)|\[\^[^\s\]]+\]|\$[^\s$\r\n][^$\r\n]*\$)",
@@ -268,7 +275,8 @@ public sealed class ZhihuHtmlDocumentParser : IZhihuDocumentParser
 
         var document = new HtmlParser().ParseDocument(input);
         foreach (var element in document.QuerySelectorAll("script,style,iframe,noscript"))
-            element.Remove();
+            if (element.LocalName != "iframe" || !TryGetZhihuVideoLink(element.GetAttribute("src"), out _, out _))
+                element.Remove();
 
         var footnotes = new FootnoteContext();
         var blocks = ReadBlocks(document.Body!, footnotes);
@@ -465,7 +473,7 @@ public sealed class ZhihuHtmlDocumentParser : IZhihuDocumentParser
         return null;
     }
 
-    private static List<ZhihuBlock> ReadBlocks(INode parent, FootnoteContext footnotes, string? paragraphId = null)
+    private static List<ZhihuBlock> ReadBlocks(INode parent, FootnoteContext footnotes, string? paragraphId = null, bool inlineImages = false)
     {
         var blocks = new List<ZhihuBlock>();
         var pending = new List<ZhihuInline>();
@@ -488,13 +496,20 @@ public sealed class ZhihuHtmlDocumentParser : IZhihuDocumentParser
             }
 
             var tag = element.LocalName;
+            if (ReadVideoBlock(element) is { } video)
+            {
+                Flush();
+                blocks.Add(video);
+                continue;
+            }
+
             var isBlock = tag is "p" or "blockquote" or "pre" or "ul" or "ol" or "figure" or "table" or "hr" or "details"
-                || (tag == "img" && !IsMath(element))
+                || (tag == "img" && !IsMath(element) && !inlineImages && !IsStickerImage(element, ReadImageDimension(element, "width")))
                 || (tag.Length == 2 && tag[0] == 'h' && tag[1] is >= '1' and <= '6')
-                || IsLinkCard(element) || IsCommentImage(element) || IsDisplayMath(element) || IsHighlightCodeBlock(element);
+                || IsLinkCard(element) || IsDisplayMath(element) || IsHighlightCodeBlock(element);
 
             if (!isBlock &&
-                !element.QuerySelectorAll("p,blockquote,pre,ul,ol,figure,table,hr,details,h1,h2,h3,h4,h5,h6,div,section,a.comment_img").Any() &&
+                element.QuerySelector($"p,blockquote,pre,ul,ol,figure,table,hr,details,h1,h2,h3,h4,h5,h6,div,section,{VideoSelector}") is null &&
                 tag is not ("div" or "section" or "article" or "li"))
             {
                 pending.AddRange(ReadInline(element, footnotes));
@@ -505,8 +520,6 @@ public sealed class ZhihuHtmlDocumentParser : IZhihuDocumentParser
 
             if (IsDisplayMath(element))
                 blocks.Add(MathBlock(element));
-            else if (IsCommentImage(element))
-                AddCommentImage(blocks, element);
             else if (IsHighlightCodeBlock(element))
                 blocks.Add(ReadHighlightCodeBlock(element));
             else if (IsLinkCard(element))
@@ -584,7 +597,7 @@ public sealed class ZhihuHtmlDocumentParser : IZhihuDocumentParser
                             }
                         }
 
-                        blocks.AddRange(ReadBlocks(element, footnotes, paragraphPid));
+                        blocks.AddRange(ReadBlocks(element, footnotes, paragraphPid, inlineImages: meaningful.Length > 1));
                         break;
                     case "blockquote":
                         blocks.Add(ReadHtmlBlockquote(element, footnotes));
@@ -724,10 +737,11 @@ public sealed class ZhihuHtmlDocumentParser : IZhihuDocumentParser
             {
                 Flush();
                 var tag = el.LocalName;
-                if (tag is "p" or "div" or "ul" or "ol" or "pre" or "blockquote" or "table" or "figure" or "hr" or "details" or "section"
+                if (ReadVideoBlock(el) is { } video)
+                    bodyBlocks.Add(video);
+                else if (tag is "p" or "div" or "ul" or "ol" or "pre" or "blockquote" or "table" or "figure" or "hr" or "details" or "section"
                     || (tag.Length == 2 && tag[0] == 'h' && tag[1] is >= '1' and <= '6'))
                 {
-                    var wrapper = new[] { el };
                     foreach (var b in ReadElementAsBlocks(el, footnotes))
                         bodyBlocks.Add(b);
                 }
@@ -835,17 +849,30 @@ public sealed class ZhihuHtmlDocumentParser : IZhihuDocumentParser
         };
     }
 
-    private static IReadOnlyList<ZhihuInline> ReadInlines(INode parent, FootnoteContext footnotes) =>
-        parent.ChildNodes.SelectMany(n => ReadInline(n, footnotes)).ToArray();
+    private static IReadOnlyList<ZhihuInline> ReadInlines(INode parent, FootnoteContext footnotes, bool allowMentions = true) =>
+        parent.ChildNodes.SelectMany(n => ReadInline(n, footnotes, allowMentions)).ToArray();
 
-    private static IEnumerable<ZhihuInline> ReadInline(INode node, FootnoteContext footnotes)
+    private static IEnumerable<ZhihuInline> ReadInline(INode node, FootnoteContext footnotes, bool allowMentions = true)
     {
         if (node is IText text)
         {
-            yield return new TextInline(Regex.Replace(text.Data, @"\s+", " "));
+            var normalized = Regex.Replace(text.Data, @"\s+", " ");
+            var start = 0;
+            if (allowMentions && normalized.Contains('@'))
+            {
+                foreach (Match mention in MentionRegex.Matches(normalized))
+                {
+                    if (mention.Index > start)
+                        yield return new TextInline(normalized[start..mention.Index]);
+                    yield return new MentionInline(mention.Value);
+                    start = mention.Index + mention.Length;
+                }
+            }
+            if (start < normalized.Length || normalized.Length == 0)
+                yield return new TextInline(normalized[start..]);
             yield break;
         }
-        if (node is not IElement element || element.LocalName is "script" or "style" or "iframe")
+        if (node is not IElement element || element.LocalName is "script" or "style" or "iframe" or "video")
             yield break;
         if (IsMath(element))
         {
@@ -876,7 +903,46 @@ public sealed class ZhihuHtmlDocumentParser : IZhihuDocumentParser
             yield break;
         }
 
-        var children = ReadInlines(element, footnotes);
+        if (element.LocalName == "a")
+        {
+            var href = element.GetAttribute("href");
+            var displayText = element.TextContent.Trim();
+            var url = NormalizeWebResource(href);
+            if (allowMentions && displayText.Length > 0 &&
+                (element.ClassList.Contains("comment_mention") ||
+                 (displayText.StartsWith('@') && (element.HasAttribute("data-hash") || IsProfileLink(url)))))
+            {
+                yield return new MentionInline(displayText, url);
+                yield break;
+            }
+
+            var isSticker = element.ClassList.Contains("comment_sticker");
+            if ((isSticker || element.ClassList.Contains("comment_img")) &&
+                (NormalizeWebResource(element.GetAttribute("data-original")) ?? url) is { } imageUrl)
+            {
+                var alt = FirstNonBlank(element.GetAttribute("alt"), element.GetAttribute("title"),
+                    element.QuerySelector("img")?.GetAttribute("alt"), displayText);
+                yield return new InlineImageInline(imageUrl, alt, isSticker,
+                    ReadImageDimension(element, "width"), ReadImageDimension(element, "height"));
+                yield break;
+            }
+
+            yield return new LinkInline(NormalizeUrl(href ?? ""), ReadInlines(element, footnotes, allowMentions: false));
+            yield break;
+        }
+
+        if (element.LocalName == "img")
+        {
+            if (ReadImageResource(element) is { } url)
+            {
+                var width = ReadImageDimension(element, "width");
+                yield return new InlineImageInline(url, element.GetAttribute("alt"), IsStickerImage(element, width),
+                    width, ReadImageDimension(element, "height"));
+            }
+            yield break;
+        }
+
+        var children = ReadInlines(element, footnotes, allowMentions);
         switch (element.LocalName)
         {
             case "strong":
@@ -891,9 +957,7 @@ public sealed class ZhihuHtmlDocumentParser : IZhihuDocumentParser
             case "sub": yield return new SubscriptInline(children); break;
             case "kbd": yield return new KeyboardInline(element.TextContent.Trim()); break;
             case "code": yield return new CodeInline(element.TextContent); break;
-            case "a": yield return new LinkInline(NormalizeUrl(element.GetAttribute("href") ?? ""), children); break;
             case "br": yield return new LineBreakInline(); break;
-            case "img": break;
             default:
                 foreach (var child in children)
                     yield return child;
@@ -913,9 +977,13 @@ public sealed class ZhihuHtmlDocumentParser : IZhihuDocumentParser
         (element.GetAttribute("data-display") == "block" || element.ClassList.Contains("ztext-math-block"));
     private static bool IsLinkCard(IElement element) => element.LocalName == "a" &&
         (element.ClassList.Contains("link-card") || element.GetAttribute("data-draft-type") == "link-card");
-    private static bool IsCommentImage(IElement element) => element.LocalName == "a" &&
-        element.ClassList.Contains("comment_img") &&
-        !string.IsNullOrWhiteSpace(element.GetAttribute("href"));
+    private static bool IsProfileLink(string? url) => Uri.TryCreate(url, UriKind.Absolute, out var uri) &&
+        (uri.AbsolutePath.StartsWith("/people/", StringComparison.OrdinalIgnoreCase) ||
+         uri.AbsolutePath.StartsWith("/org/", StringComparison.OrdinalIgnoreCase));
+
+    private static bool IsStickerImage(IElement element, int width) => width is > 0 and <= 64 ||
+        element.ClassList.Contains("sticker") || element.ClassList.Contains("comment_sticker") ||
+        element.ClassList.Contains("ztext-gif");
     private static bool IsHighlightCodeBlock(IElement element) => element.LocalName == "div" &&
         element.ClassList.Contains("highlight") &&
         (element.QuerySelectorAll("pre").Length == 1 ||
@@ -954,6 +1022,101 @@ public sealed class ZhihuHtmlDocumentParser : IZhihuDocumentParser
             }
         }
         return url;
+    }
+
+    private static string? NormalizeWebResource(string? value)
+    {
+        var normalized = NormalizeUrl(value ?? "");
+        return normalized.Length > 0 && !normalized.StartsWith('#') &&
+            Uri.TryCreate(ZhihuWebRoot, normalized, out var uri) && uri.Scheme is "http" or "https"
+            ? uri.AbsoluteUri : null;
+    }
+
+    private static string? ReadImageResource(IElement image) =>
+        NormalizeWebResource(image.GetAttribute("data-original")) ??
+        NormalizeWebResource(image.GetAttribute("data-actualsrc")) ??
+        NormalizeWebResource(image.GetAttribute("src"));
+
+    private static int ReadImageDimension(IElement element, string name) =>
+        int.TryParse(FirstNonBlank(element.GetAttribute($"data-{name}"),
+            element.GetAttribute($"data-raw{name}"), element.GetAttribute(name)), out var size) && size > 0 ? size : 0;
+
+    private static string? FirstNonBlank(params string?[] values) =>
+        values.FirstOrDefault(value => !string.IsNullOrWhiteSpace(value))?.Trim();
+
+    private static bool TryGetZhihuVideoLink(string? raw, out string id, out string? url)
+    {
+        id = "";
+        url = NormalizeWebResource(raw);
+        if (!Uri.TryCreate(url, UriKind.Absolute, out var uri) ||
+            !(uri.Host.Equals("v.vzuu.com", StringComparison.OrdinalIgnoreCase) ||
+              uri.Host.Equals("zhihu.com", StringComparison.OrdinalIgnoreCase) ||
+              uri.Host.EndsWith(".zhihu.com", StringComparison.OrdinalIgnoreCase)))
+            return false;
+
+        var match = VideoPathRegex.Match(uri.AbsolutePath);
+        if (!match.Success)
+            return false;
+        id = match.Groups[1].Value;
+        return true;
+    }
+
+    private static VideoBlock? ReadVideoBlock(IElement element)
+    {
+        if (element.LocalName != "figure" && !element.ClassList.Contains("RichText-video"))
+            return ReadVideoElement(element);
+
+        var wrapper = ReadVideoElement(element);
+        foreach (var child in element.QuerySelectorAll($"{VideoSelector},a[href]"))
+        {
+            if (ReadVideoElement(child, inVideoWrapper: true) is not { } video)
+                continue;
+            return new VideoBlock(
+                FirstNonBlank(wrapper?.VideoId, video.VideoId) ?? "",
+                wrapper?.Title ?? video.Title,
+                wrapper?.PosterUrl ?? video.PosterUrl,
+                video.SourceUrl ?? wrapper?.SourceUrl,
+                video.DirectPlayUrl);
+        }
+        return wrapper;
+    }
+
+    private static VideoBlock? ReadVideoElement(IElement element, bool inVideoWrapper = false)
+    {
+        var isVideo = element.LocalName == "video";
+        var isFrame = element.LocalName == "iframe";
+        var marked = element.ClassList.Contains("video-box") || element.ClassList.Contains("RichText-video") ||
+            string.Equals(element.GetAttribute("data-draft-type"), "video", StringComparison.OrdinalIgnoreCase) ||
+            element.HasAttribute("data-lens-id") || element.HasAttribute("data-video-id");
+        if (!isVideo && !isFrame && !marked && !(inVideoWrapper && element.LocalName == "a"))
+            return null;
+
+        var rawLink = element.GetAttribute(isFrame ? "src" : "href");
+        var hasVideoLink = TryGetZhihuVideoLink(rawLink, out var urlId, out var link);
+        if (isFrame && !hasVideoLink)
+            return null;
+
+        var id = isFrame ? urlId : FirstNonBlank(element.GetAttribute("data-lens-id"), element.GetAttribute("data-video-id"), urlId);
+        var direct = isVideo
+            ? NormalizeWebResource(element.GetAttribute("src")) ?? element.QuerySelectorAll("source[src]")
+                .Select(source => NormalizeWebResource(source.GetAttribute("src"))).FirstOrDefault(url => url is not null)
+            : null;
+        if (id is null && direct is null)
+            return null;
+
+        var title = new[]
+        {
+            element.GetAttribute("data-name"), element.QuerySelector(".video-box-title")?.TextContent,
+            element.GetAttribute("title"), element.LocalName == "a" ? element.TextContent : null
+        }.Select(value => value?.Trim()).FirstOrDefault(value => !string.IsNullOrEmpty(value) &&
+            value != "点击播放" && value != rawLink?.Trim() && !value.StartsWith("//", StringComparison.Ordinal) &&
+            !(Uri.TryCreate(value, UriKind.Absolute, out var titleUri) && titleUri.Scheme is "http" or "https"));
+        var thumbnail = element.QuerySelector("img.thumbnail");
+        var poster = NormalizeWebResource(element.GetAttribute("data-poster")) ??
+            (thumbnail is null ? null : ReadImageResource(thumbnail)) ??
+            NormalizeWebResource(element.GetAttribute("poster"));
+        var sourceUrl = link ?? (id is null ? direct : $"https://www.zhihu.com/video/{Uri.EscapeDataString(id)}");
+        return new VideoBlock(id ?? "", title, poster, sourceUrl, direct);
     }
 
     private static CodeBlock ReadPreCodeBlock(IElement preElement, IElement? container = null)
@@ -1032,17 +1195,6 @@ public sealed class ZhihuHtmlDocumentParser : IZhihuDocumentParser
                 }
             }
         }
-    }
-
-    private static void AddCommentImage(List<ZhihuBlock> blocks, IElement anchor)
-    {
-        var href = anchor.GetAttribute("href");
-        if (string.IsNullOrWhiteSpace(href))
-            return;
-        var caption = anchor.TextContent.Trim();
-        int.TryParse(anchor.GetAttribute("data-width") ?? anchor.GetAttribute("data-rawwidth") ?? anchor.GetAttribute("width"), out var width);
-        int.TryParse(anchor.GetAttribute("data-height") ?? anchor.GetAttribute("data-rawheight") ?? anchor.GetAttribute("height"), out var height);
-        blocks.Add(new ImageBlock(NormalizeUrl(href), string.IsNullOrWhiteSpace(caption) ? null : caption, width, height));
     }
 
     private static bool LooksLikeMarkdown(string text)
@@ -2100,6 +2252,7 @@ public sealed class ZhihuHtmlDocumentParser : IZhihuDocumentParser
                     foreach (var item in tl.Items) AppendBlocks(item.Blocks, output);
                     break;
                 case ImageBlock i: output.Append(i.Caption); break;
+                case VideoBlock v: output.Append(v.Title); break;
                 case TableBlock t:
                     foreach (var row in t.Headers.Concat(t.Rows)) output.AppendJoin(' ', row).Append(' ');
                     break;
@@ -2141,6 +2294,8 @@ public sealed class ZhihuHtmlDocumentParser : IZhihuDocumentParser
                 case SubscriptInline sub: AppendInlines(sub.Children, output); break;
                 case KeyboardInline k: output.Append(k.Key); break;
                 case LinkInline l: AppendInlines(l.Children, output); break;
+                case MentionInline mention: output.Append(mention.DisplayText); break;
+                case InlineImageInline image: output.Append(image.AltText); break;
                 case CodeInline c: output.Append(c.Code); break;
                 case MathInline m: output.Append(m.Tex); break;
                 case FootnoteRefInline f: output.Append('[').Append(f.Label).Append(']'); break;

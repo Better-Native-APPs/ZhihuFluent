@@ -3,6 +3,7 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Automation.Peers;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Documents;
 using Microsoft.UI.Xaml.Media;
 using ZhihuFluent.App.Rendering;
 using ZhihuFluent.App.Services;
@@ -19,6 +20,7 @@ public sealed partial class CommentsPaneControl : UserControl
     private readonly IZhihuCommentService _comments;
     private readonly IZhihuDocumentParser _parser;
     private readonly NativeZhihuDocumentRenderer _renderer;
+    private Task? _stickerWarmup;
     private CancellationTokenSource? _request;
     private ZhihuContentKind _kind;
     private string _targetId = "";
@@ -154,6 +156,8 @@ public sealed partial class CommentsPaneControl : UserControl
         Cancel();
         if (string.IsNullOrWhiteSpace(_targetId)) return;
         _request = new CancellationTokenSource();
+        var token = _request.Token;
+        _stickerWarmup = App.Services.GetRequiredService<ZhihuStickerService>().WarmAsync(token);
         _nextUrl = null;
         _isEnd = false;
         _loadFailed = false;
@@ -165,7 +169,7 @@ public sealed partial class CommentsPaneControl : UserControl
         RetryButton.Visibility = Visibility.Collapsed;
         UpdateCountLabel();
         CommentsScroll.ChangeView(null, 0, null, disableAnimation: true);
-        await LoadMoreAsync(_request.Token);
+        await LoadMoreAsync(token);
     }
 
     public void Cancel()
@@ -273,19 +277,46 @@ public sealed partial class CommentsPaneControl : UserControl
 
         var body = new StackPanel { Spacing = 6 };
 
-        // Header: Author (+ ReplyTo) only — IP location belongs in the bottom metadata row next to timestamp
-        var header = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
-        var authorText = string.IsNullOrWhiteSpace(comment.ReplyToAuthor)
-            ? comment.Author.Name
-            : $"{comment.Author.Name} 回复 {comment.ReplyToAuthor}";
-        header.Children.Add(new TextBlock
+        var header = new RichTextBlock
         {
-            Text = authorText,
             FontSize = 13,
             FontWeight = FontWeights.SemiBold,
-            TextWrapping = TextWrapping.Wrap,
-            VerticalAlignment = VerticalAlignment.Center
-        });
+            TextWrapping = TextWrapping.Wrap
+        };
+        var names = new Paragraph();
+        var authorName = new Run { Text = comment.Author.Name };
+        if (string.IsNullOrWhiteSpace(comment.Author.UrlToken))
+            names.Inlines.Add(authorName);
+        else
+        {
+            var authorUrl = $"https://www.zhihu.com/people/{Uri.EscapeDataString(comment.Author.UrlToken)}";
+            var authorLink = new Hyperlink
+            {
+                Foreground = ResourceBrush("TextFillColorPrimaryBrush"),
+                UnderlineStyle = UnderlineStyle.None
+            };
+            authorLink.Inlines.Add(authorName);
+            authorLink.Click += (_, _) => _ = ZhihuLinkRouter.OpenUrlAsync(authorUrl);
+            names.Inlines.Add(authorLink);
+        }
+        if (!string.IsNullOrWhiteSpace(comment.ReplyToAuthor))
+        {
+            var chevron = new FluentSymbolIcon
+            {
+                Symbol = FluentSymbol.ChevronRight,
+                FontSize = 11,
+                Foreground = ResourceBrush("TextFillColorTertiaryBrush"),
+                Margin = new Thickness(6, 0, 6, 0)
+            };
+            AutomationProperties.SetAccessibilityView(chevron, AccessibilityView.Raw);
+            names.Inlines.Add(new InlineUIContainer { Child = chevron });
+            names.Inlines.Add(new Run
+            {
+                Text = comment.ReplyToAuthor,
+                Foreground = ResourceBrush("TextFillColorSecondaryBrush")
+            });
+        }
+        header.Blocks.Add(names);
         body.Children.Add(header);
 
         // Rich comment content (inline images, links, bold text, breaks)
@@ -293,7 +324,10 @@ public sealed partial class CommentsPaneControl : UserControl
         var parsed = _parser.Parse(raw);
         if (parsed.Blocks.Count > 0)
         {
-            body.Children.Add(_renderer.RenderCompact(parsed, fontSize: 14));
+            var commentContent = new Border { Child = _renderer.RenderCompact(parsed, fontSize: 14) };
+            body.Children.Add(commentContent);
+            if (raw.Contains('[') && _stickerWarmup is { IsCompleted: false } warmup)
+                _ = RefreshCommentStickersAsync(commentContent, parsed, warmup, token);
         }
         else if (!string.IsNullOrWhiteSpace(comment.Content))
         {
@@ -465,6 +499,17 @@ public sealed partial class CommentsPaneControl : UserControl
         Grid.SetColumn(body, 1);
         row.Children.Add(body);
         return row;
+    }
+
+    private async Task RefreshCommentStickersAsync(Border host, ZhihuDocument document, Task warmup, CancellationToken token)
+    {
+        try
+        {
+            await warmup;
+            if (!token.IsCancellationRequested && App.Services.GetRequiredService<ZhihuStickerService>().HasLoaded)
+                host.Child = _renderer.RenderCompact(document, fontSize: 14);
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested) { }
     }
 
     private void UpdateCountLabel()

@@ -55,6 +55,7 @@ public interface IZhihuContentService
     Task<ZhihuAnswerDetail> GetAnswerAsync(string answerId, CancellationToken cancellationToken = default);
     Task<ZhihuPagedResult<ZhihuAnswerDetail>> GetQuestionAnswersAsync(string questionId, int offset = 0, int limit = 10, string sortBy = "default", CancellationToken cancellationToken = default);
     Task<ZhihuArticleDetail> GetArticleAsync(string articleId, CancellationToken cancellationToken = default);
+    Task<ZhihuVideoStream?> GetVideoStreamAsync(string videoId, CancellationToken cancellationToken = default);
     Task<ZhihuPagedResult<ZhihuFeedItem>> GetMemberAnswersAsync(string urlToken, int offset = 0, int limit = 15, CancellationToken cancellationToken = default);
     Task<ZhihuPagedResult<ZhihuFeedItem>> GetMemberArticlesAsync(string urlToken, int offset = 0, int limit = 15, CancellationToken cancellationToken = default);
     Task<bool> VoteAnswerAsync(string answerId, ZhihuVoteType voteType, CancellationToken cancellationToken = default);

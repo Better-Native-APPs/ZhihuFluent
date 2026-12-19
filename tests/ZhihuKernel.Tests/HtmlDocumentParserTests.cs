@@ -122,6 +122,97 @@ public sealed class HtmlDocumentParserTests
         Assert.Equal("可读文本", _parser.ExtractPlainText(html));
     }
 
+    [Theory]
+    [InlineData("https://zhihu.com/video/123")]
+    [InlineData("https://v.vzuu.com/video/123?preview=true")]
+    [InlineData("//video.zhihu.com/video/123")]
+    public void KeepsZhihuVideoIframesOnly(string url)
+    {
+        var document = _parser.Parse($"""
+            <p>开始<iframe src="{url}" title="视频标题"></iframe>结束</p>
+            <iframe src="https://not-zhihu.example/video/999">外部视频</iframe>
+            """);
+        var video = Assert.IsType<VideoBlock>(document.Blocks[1]);
+        Assert.Equal(3, document.Blocks.Count);
+        Assert.Equal("123", video.VideoId);
+        Assert.Equal("视频标题", video.Title);
+        Assert.Equal(url.StartsWith("//") ? "https:" + url : url, video.SourceUrl);
+        Assert.Null(video.DirectPlayUrl);
+    }
+
+    [Fact]
+    public void UsesVideoBoxMetadataAndPrefersLensId()
+    {
+        var video = Assert.IsType<VideoBlock>(Assert.Single(_parser.Parse("""
+            <figure><div class="RichText-video"><a class="video-box" href="/zvideo/456" data-lens-id="123">
+            <img class="thumbnail" data-original="//pic.zhimg.com/cover.jpg">
+            <span class="video-box-title">视频标题</span></a></div></figure>
+            """).Blocks));
+        Assert.Equal(new VideoBlock("123", "视频标题", "https://pic.zhimg.com/cover.jpg",
+            "https://www.zhihu.com/zvideo/456"), video);
+    }
+
+    [Fact]
+    public void ParsesVideoLinksAndExplicitSources()
+    {
+        var document = _parser.Parse("""
+            <a data-draft-type="video" href="/video/42">点击播放</a>
+            <div class="RichText-video"><a data-video-id="43" data-name="编辑标题"></a></div>
+            <video title="原生视频" poster="//pic.zhimg.com/cover.jpg">
+              <source src="//video.example/video.mp4" type="video/mp4">
+            </video>
+            """);
+        Assert.Equal(new VideoBlock("42", SourceUrl: "https://www.zhihu.com/video/42"), document.Blocks[0]);
+        Assert.Equal(new VideoBlock("43", "编辑标题", SourceUrl: "https://www.zhihu.com/video/43"), document.Blocks[1]);
+        Assert.Equal("https://video.example/video.mp4", Assert.IsType<VideoBlock>(document.Blocks[2]).DirectPlayUrl);
+    }
+
+    [Fact]
+    public void ParsesCommentMentionsWithoutTurningEmailsOrExistingLinksIntoMentions()
+    {
+        var paragraph = Assert.IsType<ParagraphBlock>(Assert.Single(_parser.Parse("""
+            <p><a class="comment_mention" href="/people/zhang"> @张三 </a>
+              <a href="//www.zhihu.com/org/example">@机构</a>
+              <a data-hash="abc" href="/profile/example">@用户2</a>
+              你好，@某人·2 还有 @someone_3，邮件 user@example.com
+              <a href="https://example.com"><b>@普通链接</b></a>
+              @abcdefghijklmnopqrstuvwxyz</p>
+            """).Blocks));
+        Assert.Equal(new[]
+        {
+            new MentionInline("@张三", "https://www.zhihu.com/people/zhang"),
+            new MentionInline("@机构", "https://www.zhihu.com/org/example"),
+            new MentionInline("@用户2", "https://www.zhihu.com/profile/example"),
+            new MentionInline("@某人·2"),
+            new MentionInline("@someone_3")
+        }, paragraph.Inlines.OfType<MentionInline>());
+        Assert.Contains(paragraph.Inlines, inline => inline is TextInline text && text.Text.Contains("user@example.com"));
+        var link = Assert.Single(paragraph.Inlines.OfType<LinkInline>());
+        Assert.Equal("@普通链接", Assert.IsType<TextInline>(Assert.Single(
+            Assert.IsType<BoldInline>(Assert.Single(link.Children)).Children)).Text);
+    }
+
+    [Fact]
+    public void ParsesCommentPhotosAndStickersWithinInlineContent()
+    {
+        var document = _parser.Parse("""
+            <p>图片 <strong><a class="comment_img" href="//pic.zhimg.com/photo.jpg">查看图片</a></strong>
+              表情 <a class="comment_sticker" href="//pic.zhimg.com/sticker.webp" data-width="100" data-height="90">[捂脸]</a>
+              <img data-actualsrc="//pic.zhimg.com/emoji.webp" alt="[doge]" width="40" height="40"></p>
+            <a class="comment_img" data-original="//pic.zhimg.com/photo2.jpg">查看图片</a>
+            """);
+        var paragraph = Assert.IsType<ParagraphBlock>(document.Blocks[0]);
+        Assert.Equal(new InlineImageInline("https://pic.zhimg.com/photo.jpg", "查看图片"),
+            Assert.Single(Assert.Single(paragraph.Inlines.OfType<BoldInline>()).Children));
+        Assert.Equal(new[]
+        {
+            new InlineImageInline("https://pic.zhimg.com/sticker.webp", "[捂脸]", true, 100, 90),
+            new InlineImageInline("https://pic.zhimg.com/emoji.webp", "[doge]", true, 40, 40)
+        }, paragraph.Inlines.OfType<InlineImageInline>());
+        Assert.Equal(new InlineImageInline("https://pic.zhimg.com/photo2.jpg", "查看图片"),
+            Assert.Single(Assert.IsType<ParagraphBlock>(document.Blocks[1]).Inlines.OfType<InlineImageInline>()));
+    }
+
     [Fact]
     public void ExtractsNormalizedPlainTextAndHonorsMaximumLength()
     {

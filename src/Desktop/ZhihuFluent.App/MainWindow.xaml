@@ -4,7 +4,7 @@
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     xmlns:dev="using:DevWinUI"
     xmlns:icons="using:FluentIcons.WinUI"
-    Title="知乎Fluent">
+    Title="ZhihuFluent">
     <Window.SystemBackdrop>
         <MicaBackdrop />
     </Window.SystemBackdrop>
@@ -12,7 +12,7 @@
           KeyDown="AppRoot_KeyDown"
           PointerPressed="AppRoot_PointerPressed"
           AutomationProperties.AutomationId="Window_Main"
-          AutomationProperties.Name="知乎Fluent">
+          AutomationProperties.Name="ZhihuFluent">
         <Grid.RowDefinitions>
             <RowDefinition Height="48" />
             <RowDefinition Height="*" />
@@ -56,7 +56,7 @@
                            Stretch="Uniform"
                            VerticalAlignment="Center"
                            AutomationProperties.AccessibilityView="Raw" />
-                    <TextBlock Text="知乎Fluent"
+                    <TextBlock Text="ZhihuFluent"
                                FontSize="13"
                                FontWeight="SemiBold"
                                VerticalAlignment="Center"
@@ -78,17 +78,46 @@
                                 SizeChanged="AppTitleBar_SizeChanged"
                                 AutomationProperties.AutomationId="SearchBox"
                                 AutomationProperties.Name="搜索知乎" />
-                <Button x:Name="AccountButton"
-                        Grid.Column="3"
-                        Style="{StaticResource AvatarIconButtonStyle}"
-                        Width="32"
-                        Height="32"
-                        CornerRadius="16"
-                        VerticalAlignment="Center"
-                        SizeChanged="AppTitleBar_SizeChanged"
-                        ToolTipService.ToolTip="我的账号"
-                        AutomationProperties.AutomationId="AccountButton"
-                        AutomationProperties.Name="我的账号">
+                <StackPanel Grid.Column="3"
+                            Orientation="Horizontal"
+                            Spacing="6"
+                            VerticalAlignment="Center"
+                            Margin="8,0,8,0">
+                    <Button x:Name="PinnerButton"
+                            Style="{StaticResource FluentSubtleButtonStyle}"
+                            Height="32"
+                            MinWidth="32"
+                            Padding="7,0"
+                            CornerRadius="6"
+                            VerticalAlignment="Center"
+                            Click="PinnerButton_Click"
+                            SizeChanged="AppTitleBar_SizeChanged"
+                            ToolTipService.ToolTip="固定栏（稍后阅读与快捷固定）"
+                            AutomationProperties.AutomationId="TitleBar_PinnerButton"
+                            AutomationProperties.Name="固定栏">
+                        <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
+                            <icons:SymbolIcon x:Name="PinnerIcon"
+                                              Symbol="Pin"
+                                              FontSize="15"
+                                              AutomationProperties.AccessibilityView="Raw" />
+                            <TextBlock x:Name="PinnerCountText"
+                                       FontSize="11"
+                                       FontWeight="SemiBold"
+                                       Visibility="Collapsed"
+                                       VerticalAlignment="Center"
+                                       AutomationProperties.AccessibilityView="Raw" />
+                        </StackPanel>
+                    </Button>
+                    <Button x:Name="AccountButton"
+                            Style="{StaticResource AvatarIconButtonStyle}"
+                            Width="32"
+                            Height="32"
+                            CornerRadius="16"
+                            VerticalAlignment="Center"
+                            SizeChanged="AppTitleBar_SizeChanged"
+                            ToolTipService.ToolTip="我的账号"
+                            AutomationProperties.AutomationId="AccountButton"
+                            AutomationProperties.Name="我的账号">
                     <PersonPicture x:Name="AccountAvatar"
                                    Width="28"
                                    Height="28"
@@ -256,9 +285,10 @@
                                     <icons:SymbolIcon Symbol="Settings" AutomationProperties.AccessibilityView="Raw" />
                                 </MenuFlyoutItem.Icon>
                             </MenuFlyoutItem>
-                        </MenuFlyout>
-                    </Button.Flyout>
-                </Button>
+                            </MenuFlyout>
+                        </Button.Flyout>
+                    </Button>
+                </StackPanel>
             </Grid>
         </Grid>
         <NavigationView x:Name="NavView"

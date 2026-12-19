@@ -134,6 +134,8 @@ public sealed record ZhihuArticleDetail(
     bool IsLiked = false,
     IReadOnlyList<ZhihuSegmentInfo>? SegmentInfos = null);
 
+public sealed record ZhihuVideoStream(string VideoId, string PlayUrl, string? Quality = null, string? PosterUrl = null, string? Title = null, double DurationSeconds = 0);
+
 public sealed record ZhihuComment(
     string Id,
     ZhihuUser Author,

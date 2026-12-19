@@ -66,6 +66,7 @@ public sealed partial class ReaderPage : Page
     private readonly AppSettingsService _settings;
     private readonly LocalBookmarkService _bookmarks;
     private readonly LocalHistoryService _history;
+    private readonly PinnedItemsService _pinnedItems;
     private readonly NativeZhihuDocumentRenderer _renderer;
     private readonly List<StreamCardEntry> _streamEntries = [];
     private readonly HashSet<string> _renderedAnswerIds = new(StringComparer.Ordinal);
@@ -122,7 +123,16 @@ public sealed partial class ReaderPage : Page
         _settings = App.Services.GetRequiredService<AppSettingsService>();
         _bookmarks = App.Services.GetRequiredService<LocalBookmarkService>();
         _history = App.Services.GetRequiredService<LocalHistoryService>();
+        _pinnedItems = App.Services.GetRequiredService<PinnedItemsService>();
         _renderer = App.Services.GetRequiredService<NativeZhihuDocumentRenderer>();
+        var questionPinFlyout = BuildPinFlyout(GetQuestionPinnedItem, "固定问题", "取消固定问题", "ReaderQuestion_TogglePin");
+        QuestionContextHeader.ContextFlyout = questionPinFlyout;
+        QuestionShareButton.ContextFlyout = questionPinFlyout;
+        var authorPinFlyout = BuildPinFlyout(
+            () => GetAuthorPinnedItem(_activeEntry?.Content.Author),
+            "固定作者", "取消固定作者", "ReaderSideAuthor_TogglePin");
+        ActiveAuthorCard.ContextFlyout = authorPinFlyout;
+        SideAuthorProfileButton.ContextFlyout = authorPinFlyout;
         CommentsPane.CloseRequested += (_, _) => CloseComments();
         InlineCommentsPane.CloseRequested += (_, _) => CollapseInlineCommentsSidebar();
         Loaded += OnLoaded;
@@ -1314,6 +1324,11 @@ public sealed partial class ReaderPage : Page
         Grid.SetColumn(openProfile, 1);
         actionRow.Children.Add(openProfile);
         root.Children.Add(actionRow);
+        var authorPinFlyout = BuildPinFlyout(
+            () => GetAuthorPinnedItem(author),
+            "固定作者", "取消固定作者", "ReaderAuthorFlyout_TogglePin");
+        root.ContextFlyout = authorPinFlyout;
+        openProfile.ContextFlyout = authorPinFlyout;
 
         var flyout = new Flyout
         {
@@ -1559,6 +1574,24 @@ public sealed partial class ReaderPage : Page
         var article = entry.Content;
         var contentUrl = GetCanonicalUrl(article.Kind, article.Id, _questionId);
 
+        var pinnedItem = PinnedItemsService.FromFeedItem(ToBookmarkItem(article));
+        var pinItem = new MenuFlyoutItem
+        {
+            Text = _pinnedItems.IsPinned(pinnedItem.Id) ? "取消顶栏固定" : "固定到顶栏",
+            Icon = new FluentSymbolIcon { Symbol = FluentSymbol.Pin }
+        };
+        AutomationProperties.SetAutomationId(pinItem, "ReaderContent_TogglePin");
+        AutomationProperties.SetName(pinItem, pinItem.Text);
+        AutomationProperties.SetAccessibilityView(pinItem.Icon, AccessibilityView.Raw);
+        pinItem.Click += (_, _) => TogglePinnedItem(PinnedItemsService.FromFeedItem(ToBookmarkItem(entry.Content)));
+        flyout.Items.Add(pinItem);
+        flyout.Opening += (_, _) =>
+        {
+            pinItem.Text = _pinnedItems.IsPinned(pinnedItem.Id) ? "取消顶栏固定" : "固定到顶栏";
+            AutomationProperties.SetName(pinItem, pinItem.Text);
+        };
+        flyout.Items.Add(new MenuFlyoutSeparator());
+
         var notInterested = new MenuFlyoutItem
         {
             Text = "不感兴趣 / 我不喜欢",
@@ -1616,6 +1649,59 @@ public sealed partial class ReaderPage : Page
         flyout.Items.Add(refreshItem);
 
         return flyout;
+    }
+
+    private PinnedItem? GetQuestionPinnedItem()
+    {
+        if (string.IsNullOrWhiteSpace(_questionId)) return null;
+        return _questionDetail is not null
+            ? PinnedItemsService.FromQuestion(_questionDetail)
+            : PinnedItemsService.CreateFromUrl($"https://www.zhihu.com/question/{_questionId}", QuestionTitleText.Text);
+    }
+
+    private static PinnedItem? GetAuthorPinnedItem(ZhihuUser? author) =>
+        author is not null && !string.IsNullOrWhiteSpace(author.UrlToken)
+            ? PinnedItemsService.FromUser(author)
+            : null;
+
+    private MenuFlyout BuildPinFlyout(Func<PinnedItem?> getItem, string pinLabel, string unpinLabel, string automationId)
+    {
+        var flyout = new MenuFlyout();
+        var pinItem = new MenuFlyoutItem
+        {
+            Text = pinLabel,
+            Icon = new FluentSymbolIcon { Symbol = FluentSymbol.Pin }
+        };
+        AutomationProperties.SetAutomationId(pinItem, automationId);
+        AutomationProperties.SetName(pinItem, pinLabel);
+        AutomationProperties.SetAccessibilityView(pinItem.Icon, AccessibilityView.Raw);
+        flyout.Opening += (_, _) =>
+        {
+            var item = getItem();
+            pinItem.IsEnabled = item is not null;
+            pinItem.Text = item is not null && _pinnedItems.IsPinned(item.Id) ? unpinLabel : pinLabel;
+            AutomationProperties.SetName(pinItem, pinItem.Text);
+        };
+        pinItem.Click += (_, _) =>
+        {
+            if (getItem() is { } item) TogglePinnedItem(item);
+        };
+        flyout.Items.Add(pinItem);
+        return flyout;
+    }
+
+    private void TogglePinnedItem(PinnedItem item)
+    {
+        try
+        {
+            if (_pinnedItems.IsPinned(item.Id))
+            {
+                _pinnedItems.Unpin(item.Id);
+                AccessibilityAnnouncer.Announce(ReaderRoot, $"已取消顶栏固定：{item.Title}", "ZhihuFluent.Unpin");
+            }
+            else App.Current.MainWindow?.PinItemWithFeedback(item);
+        }
+        catch (Exception ex) { ShowError("固定栏未保存", ex); }
     }
 
     private void DismissEntry(StreamCardEntry entry)

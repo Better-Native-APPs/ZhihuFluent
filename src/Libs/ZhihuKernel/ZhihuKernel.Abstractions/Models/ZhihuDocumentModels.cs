@@ -19,6 +19,8 @@ public sealed record ListBlock(bool Ordered, IReadOnlyList<IReadOnlyList<ZhihuBl
 
 public sealed record ImageBlock(string Url, string? Caption, int Width = 0, int Height = 0) : ZhihuBlock;
 
+public sealed record VideoBlock(string VideoId, string? Title = null, string? PosterUrl = null, string? SourceUrl = null, string? DirectPlayUrl = null) : ZhihuBlock;
+
 public sealed record TableBlock(
     IReadOnlyList<IReadOnlyList<string>> Headers,
     IReadOnlyList<IReadOnlyList<string>> Rows) : ZhihuBlock;
@@ -42,6 +44,10 @@ public sealed record StrikethroughInline(IReadOnlyList<ZhihuInline> Children) : 
 public sealed record CodeInline(string Code) : ZhihuInline;
 
 public sealed record LinkInline(string Url, IReadOnlyList<ZhihuInline> Children) : ZhihuInline;
+
+public sealed record MentionInline(string DisplayText, string? Url = null) : ZhihuInline;
+
+public sealed record InlineImageInline(string Url, string? AltText = null, bool IsSticker = false, int Width = 0, int Height = 0) : ZhihuInline;
 
 public sealed record MathInline(string Tex, string? EquationSvgUrl = null) : ZhihuInline;
 

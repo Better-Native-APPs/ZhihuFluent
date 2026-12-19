@@ -1,12 +1,19 @@
+using System.Globalization;
+using System.Runtime.CompilerServices;
+using System.Text.Json;
 using ZhihuKernel.Abstractions;
 using ZhihuKernel.Abstractions.Models;
 using ZhihuKernel.Abstractions.Services;
 using ZhihuKernel.Core.Http;
 
+[assembly: InternalsVisibleTo("ZhihuKernel.Tests")]
+
 namespace ZhihuKernel.Core.Services;
 
 public sealed class ZhihuContentService(ZhihuHttpSession session, IZhihuDocumentParser parser) : IZhihuContentService
 {
+    private static readonly string[] VideoQualities = ["FHD", "HD", "SD", "LD"];
+
     private const string AnswerInclude =
         "content,voteup_count,comment_count,thanks_count,created_time,updated_time,ip_info,segment_infos," +
         "author,author.follower_count,author.answer_count,author.articles_count," +
@@ -48,6 +55,129 @@ public sealed class ZhihuContentService(ZhihuHttpSession session, IZhihuDocument
             return ZhihuJson.Article(await session.GetJsonAsync($"https://zhuanlan.zhihu.com/api/articles/{escapedId}?include=segment_infos",
                 cancellationToken).ConfigureAwait(false), parser);
         }
+    }
+
+    public async Task<ZhihuVideoStream?> GetVideoStreamAsync(string videoId, CancellationToken cancellationToken = default)
+    {
+        videoId = SanitizeVideoId(videoId);
+        if (videoId.Length == 0)
+            return null;
+
+        if (await TryFetchLensVideoAsync(videoId, cancellationToken).ConfigureAwait(false) is { } lensStream)
+            return lensStream;
+
+        JsonElement json;
+        try
+        {
+            json = await session.GetJsonAsync($"/api/v4/zvideos/{Uri.EscapeDataString(videoId)}",
+                cancellationToken).ConfigureAwait(false);
+        }
+        catch (ZhihuApiException ex) when (ex.HttpStatusCode == 404)
+        {
+            return null;
+        }
+
+        var video = json.Get("video");
+        var resolvedId = SanitizeVideoId(ZhihuJson.First(video.Text("video_id"), video.Text("id")));
+        if (ParseVideoStream(resolvedId.Length == 0 ? videoId : resolvedId, json) is { } stream)
+            return stream;
+
+        if (resolvedId.Length == 0 || resolvedId == videoId)
+            return null;
+
+        var resolved = await TryFetchLensVideoAsync(resolvedId, cancellationToken).ConfigureAwait(false);
+        return resolved is null ? null : resolved with
+        {
+            Title = resolved.Title ?? ZhihuJson.Optional(ZhihuJson.First(video.Text("title"), json.Text("title"))),
+            PosterUrl = resolved.PosterUrl ?? ReadVideoPoster(video, json),
+            DurationSeconds = resolved.DurationSeconds > 0 ? resolved.DurationSeconds : ReadVideoDuration(video, json)
+        };
+    }
+
+    private async Task<ZhihuVideoStream?> TryFetchLensVideoAsync(string lensId, CancellationToken ct)
+    {
+        try
+        {
+            var json = await session.GetJsonAsync($"https://lens.zhihu.com/api/v4/videos/{Uri.EscapeDataString(lensId)}",
+                ct, headers: new Dictionary<string, string>
+                {
+                    ["Referer"] = "https://www.zhihu.com/",
+                    ["Origin"] = "https://www.zhihu.com"
+                }, signFirst: false).ConfigureAwait(false);
+            return ParseVideoStream(lensId, json);
+        }
+        catch (ZhihuApiException)
+        {
+            // A zvideo ID can be different from its underlying Lens video ID.
+            return null;
+        }
+    }
+
+    internal static ZhihuVideoStream? ParseVideoStream(string videoId, JsonElement json)
+    {
+        var video = json.Get("video");
+        var best = new[] { video.Get("playlist_v2"), video.Get("playlist"), json.Get("playlist_v2"), json.Get("playlist") }
+            .SelectMany(ReadVideoPlaylist)
+            .OrderByDescending(entry => entry.IsMp4)
+            .ThenBy(entry => entry.QualityRank)
+            .FirstOrDefault();
+        if (best.Url is null)
+            return null;
+
+        return new ZhihuVideoStream(videoId, best.Url, best.Quality, ReadVideoPoster(video, json),
+            ZhihuJson.Optional(ZhihuJson.First(video.Text("title"), json.Text("title"))), ReadVideoDuration(video, json));
+    }
+
+    private static IEnumerable<(string Url, string? Quality, int QualityRank, bool IsMp4)> ReadVideoPlaylist(JsonElement playlist)
+    {
+        if (playlist.ValueKind != JsonValueKind.Object)
+            yield break;
+
+        if (ReadVideoEntry(playlist, null) is { } direct)
+            yield return direct;
+        foreach (var entry in playlist.EnumerateObject())
+            if (ReadVideoEntry(entry.Value, entry.Name) is { } candidate)
+                yield return candidate;
+    }
+
+    private static (string Url, string? Quality, int QualityRank, bool IsMp4)? ReadVideoEntry(JsonElement entry, string? key)
+    {
+        var url = entry.Text("play_url").Trim();
+        if (!Uri.TryCreate(url, UriKind.Absolute, out var uri) || uri.Scheme != Uri.UriSchemeHttps)
+            return null;
+
+        var quality = key ?? ZhihuJson.Optional(entry.Text("quality"));
+        var rank = Array.FindIndex(VideoQualities, known => string.Equals(quality, known, StringComparison.OrdinalIgnoreCase));
+        var isMp4 = entry.Text("format").Equals("mp4", StringComparison.OrdinalIgnoreCase) ||
+            url.Contains(".mp4", StringComparison.OrdinalIgnoreCase);
+        return (url, rank < 0 ? quality : VideoQualities[rank], rank < 0 ? VideoQualities.Length : rank, isMp4);
+    }
+
+    private static string? ReadVideoPoster(JsonElement video, JsonElement root)
+    {
+        var cover = video.Get("cover_info");
+        var fallback = root.Get("cover_info");
+        return ZhihuJson.Optional(ZhihuJson.ImageUrl(ZhihuJson.First(
+            CoverThumbnail(cover), cover.Text("url"), CoverThumbnail(fallback), fallback.Text("url")).Trim()));
+    }
+
+    private static double ReadVideoDuration(JsonElement video, JsonElement root)
+    {
+        var raw = ZhihuJson.First(video.Text("duration"), root.Text("duration"));
+        return double.TryParse(raw, NumberStyles.Float, CultureInfo.InvariantCulture, out var seconds) &&
+            double.IsFinite(seconds) && seconds > 0 ? seconds : 0;
+    }
+
+    private static string CoverThumbnail(JsonElement cover)
+    {
+        var thumbnail = cover.Get("thumbnail");
+        return thumbnail.ValueKind == JsonValueKind.String ? thumbnail.Text() : thumbnail.Text("url");
+    }
+
+    private static string SanitizeVideoId(string? id)
+    {
+        var value = id?.Trim() ?? "";
+        return value.All(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '_') ? value : "";
     }
 
     public async Task<ZhihuPagedResult<ZhihuFeedItem>> GetMemberAnswersAsync(string urlToken, int offset = 0, int limit = 15, CancellationToken cancellationToken = default) =>
