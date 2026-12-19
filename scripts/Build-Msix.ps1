@@ -5,6 +5,7 @@ param(
     [string]$MSBuildPath,
     [string]$WindowsSdkBin,
     [string]$CertificateThumbprint,
+    [switch]$CreateCertIfMissing,
     [switch]$Install
 )
 
@@ -12,6 +13,10 @@ $ErrorActionPreference = 'Stop'
 
 $root = Split-Path $PSScriptRoot -Parent
 $appProject = Join-Path $root 'src/Desktop/ZhihuFluent.App/ZhihuFluent.App.csproj'
+$sourceManifestPath = Join-Path $root 'src/Desktop/ZhihuFluent.App/Package.appxmanifest'
+[xml]$sourceManifest = Get-Content -LiteralPath $sourceManifestPath -Encoding UTF8 -Raw
+$expectedPublisher = [string]$sourceManifest.Package.Identity.Publisher
+
 $out = Join-Path $root 'artifacts/msix/x64'
 $publish = Join-Path $out 'publish'
 $layout = Join-Path $out 'layout'
@@ -42,7 +47,6 @@ if (-not (Test-Path $makeAppx) -or -not (Test-Path $signTool)) {
     throw 'Windows SDK x64 tools (makeappx.exe / signtool.exe) were not found. Pass -WindowsSdkBin.'
 }
 
-# Select a signing certificate that has a private key in CurrentUser\My and is trusted for sideloading.
 $now = Get-Date
 $cert = $null
 if ($CertificateThumbprint) {
@@ -50,26 +54,33 @@ if ($CertificateThumbprint) {
     if (-not $cert.HasPrivateKey) {
         throw "Certificate $CertificateThumbprint does not have a private key."
     }
-} else {
-    $trustedThumbs = @{}
-    foreach ($storePath in @('Cert:\LocalMachine\TrustedPeople', 'Cert:\LocalMachine\Root')) {
-        foreach ($tc in (Get-ChildItem $storePath -ErrorAction SilentlyContinue)) {
-            $trustedThumbs[$tc.Thumbprint] = $true
-        }
+    if ($cert.Subject -cne $expectedPublisher) {
+        throw "Certificate subject '$($cert.Subject)' does not match manifest Publisher '$expectedPublisher'."
     }
-    $candidates = @(Get-ChildItem 'Cert:\CurrentUser\My' -ErrorAction SilentlyContinue | Where-Object {
+} else {
+    $cert = Get-ChildItem 'Cert:\CurrentUser\My' -ErrorAction SilentlyContinue | Where-Object {
         $_.HasPrivateKey -and
         $_.NotAfter -gt $now -and
-        $_.Subject -notmatch 'CN=localhost' -and
-        $trustedThumbs.ContainsKey($_.Thumbprint)
-    })
-    $cert = $candidates | Where-Object { $_.Subject -eq 'CN=ZhihuFluent' } | Select-Object -First 1
-    if (-not $cert) {
-        $cert = $candidates | Sort-Object NotAfter -Descending | Select-Object -First 1
+        $_.Subject -ceq $expectedPublisher
+    } | Sort-Object NotAfter -Descending | Select-Object -First 1
+
+    if (-not $cert -and $CreateCertIfMissing) {
+        Write-Host "Creating self-signed code-signing certificate for $expectedPublisher in Cert:\CurrentUser\My..."
+        $cert = New-SelfSignedCertificate `
+            -Type Custom `
+            -Subject $expectedPublisher `
+            -FriendlyName 'ZhihuFluent Code Signing' `
+            -KeyUsage DigitalSignature `
+            -KeyAlgorithm RSA `
+            -KeyLength 2048 `
+            -HashAlgorithm SHA256 `
+            -TextExtension @('2.5.29.37={text}1.3.6.1.5.5.7.3.3', '2.5.29.19={text}') `
+            -NotAfter $now.AddYears(5) `
+            -CertStoreLocation 'Cert:\CurrentUser\My'
     }
 }
 if (-not $cert) {
-    throw 'No trusted code-signing certificate with a private key was found in CurrentUser\My + LocalMachine\TrustedPeople. Pass -CertificateThumbprint or trust a local cert first.'
+    throw "No valid signing certificate matching '$expectedPublisher' was found in Cert:\CurrentUser\My. Re-run with -CreateCertIfMissing or pass -CertificateThumbprint."
 }
 
 Write-Host "Using signing certificate: $($cert.Subject) [$($cert.Thumbprint)]"
@@ -90,6 +101,10 @@ $commonArgs = @(
     '/p:SelfContained=true',
     '/p:PublishTrimmed=false',
     '/p:PublishAot=false',
+    '/p:Deterministic=true',
+    '/p:DebugType=none',
+    '/p:DebugSymbols=false',
+    ("/p:PathMap=$root=/_/"),
     '/p:GenerateAppxPackageOnBuild=false',
     '/p:AppxPackageSigningEnabled=false',
     "/p:PublishDir=$publish\",
@@ -115,7 +130,7 @@ if (-not $recipePath -or -not (Test-Path $recipePath)) {
 }
 
 Write-Host "Staging MSIX layout from $recipePath..."
-[xml]$recipe = Get-Content -LiteralPath $recipePath -Raw
+[xml]$recipe = Get-Content -LiteralPath $recipePath -Encoding UTF8 -Raw
 $ns = New-Object System.Xml.XmlNamespaceManager($recipe.NameTable)
 $ns.AddNamespace('m', 'http://schemas.microsoft.com/developer/msbuild/2003')
 
@@ -154,12 +169,16 @@ if (-not (Test-Path -LiteralPath $stagedManifestPath)) {
     throw "Staged AppxManifest.xml is missing in $layout."
 }
 
-[xml]$manifest = Get-Content -LiteralPath $stagedManifestPath -Raw
+[xml]$manifest = Get-Content -LiteralPath $stagedManifestPath -Encoding UTF8 -Raw
 $version = [string]$manifest.Package.Identity.Version
-$manifest.Package.Identity.Publisher = $cert.Subject
-$manifest.Save($stagedManifestPath)
+if ($manifest.Package.Identity.Publisher -cne $cert.Subject) {
+    throw "Staged manifest Publisher '$($manifest.Package.Identity.Publisher)' does not match certificate '$($cert.Subject)'."
+}
 
 $msixPath = Join-Path $out "ZhihuFluent_${version}_x64.msix"
+$cerPath = Join-Path $out 'ZhihuFluent.cer'
+Export-Certificate -Cert $cert -FilePath $cerPath -Type CERT -Force | Out-Null
+
 Write-Host "Packing MSIX -> $msixPath"
 & $makeAppx pack /d $layout /p $msixPath /h SHA256 /o
 if ($LASTEXITCODE -ne 0) { throw "makeappx pack failed ($LASTEXITCODE)." }
@@ -169,6 +188,7 @@ Write-Host "Signing MSIX with $($cert.Subject)..."
 if ($LASTEXITCODE -ne 0) { throw "signtool sign failed ($LASTEXITCODE)." }
 
 Write-Host "Built & signed MSIX: $msixPath"
+Write-Host "Exported public cert: $cerPath"
 
 if ($Install) {
     Write-Host "Installing MSIX package..."
