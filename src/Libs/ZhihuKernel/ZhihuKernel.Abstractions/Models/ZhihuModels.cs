@@ -121,7 +121,9 @@ public sealed record ZhihuComment(
     DateTimeOffset CreatedTime,
     string? ReplyToAuthor = null,
     int ChildCommentCount = 0,
-    IReadOnlyList<ZhihuComment>? ChildComments = null);
+    IReadOnlyList<ZhihuComment>? ChildComments = null,
+    string? RawHtml = null,
+    string? IpLocation = null);
 
 public sealed record ZhihuCollection(
     string Id,
@@ -140,7 +142,8 @@ public sealed record ZhihuNotificationItem(
     string? TargetId,
     ZhihuContentKind TargetKind,
     DateTimeOffset CreatedTime,
-    bool IsRead);
+    bool IsRead,
+    string? RawHtml = null);
 
 public sealed record ZhihuPagedResult<T>(
     IReadOnlyList<T> Items,

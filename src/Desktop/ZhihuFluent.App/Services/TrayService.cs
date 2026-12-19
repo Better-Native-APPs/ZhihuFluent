@@ -15,7 +15,7 @@ public sealed class TrayService : IDisposable
         var iconPath = Path.Combine(AppContext.BaseDirectory, "Assets", "app.ico");
         if (File.Exists(iconPath)) _nativeIcon = new System.Drawing.Icon(iconPath);
         var menu = new MenuFlyout();
-        var open = new MenuFlyoutItem { Text = "打开知阅" };
+        var open = new MenuFlyoutItem { Text = "打开知乎Fluent" };
         open.Click += (_, _) => window.RestoreWindow();
         var refresh = new MenuFlyoutItem { Text = "刷新通知" };
         refresh.Click += async (_, _) =>
@@ -31,7 +31,7 @@ public sealed class TrayService : IDisposable
         menu.Items.Add(exit);
         _icon = new TaskbarIcon
         {
-            ToolTipText = "知阅 · 知乎原生阅读",
+            ToolTipText = "知乎Fluent",
             ContextFlyout = menu,
             ContextMenuMode = ContextMenuMode.SecondWindow,
             LeftClickCommand = new RelayCommand(window.RestoreWindow),

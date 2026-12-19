@@ -15,12 +15,25 @@ public sealed class ZhihuNotificationService(ZhihuHttpSession session, IZhihuDoc
     {
         var target = value.Get("target");
         var content = value.Get("content");
-        return new(value.Text("id"), value.Text("type"), parser.ExtractPlainText(ZhihuJson.First(value.Text("title"), content.Text("title"))),
-            parser.ExtractPlainText(ZhihuJson.First(content.Text("text"), value.Text("summary"),
-                content.ValueKind == JsonValueKind.String ? content.Text() : "")),
+        var rawHtml = ZhihuJson.First(
+            content.Text("html"),
+            content.Text("text"),
+            value.Text("summary"),
+            content.ValueKind == JsonValueKind.String ? content.Text() : "");
+        return new(
+            value.Text("id"),
+            value.Text("type"),
+            parser.ExtractPlainText(ZhihuJson.First(value.Text("title"), content.Text("title"))),
+            parser.ExtractPlainText(ZhihuJson.First(
+                content.Text("text"),
+                value.Text("summary"),
+                content.ValueKind == JsonValueKind.String ? content.Text() : "",
+                content.Text("html"))),
             ZhihuJson.Optional(ZhihuJson.First(target.Text("url"), value.Text("target_url"))),
             ZhihuJson.Optional(ZhihuJson.First(target.Text("id"), value.Text("target_id"))),
             ZhihuJson.Kind(ZhihuJson.First(target.Text("type"), value.Text("target_type"))),
-            value.Time("created_time"), value.Flag("is_read") || value.Flag("read"));
+            value.Time("created_time"),
+            value.Flag("is_read") || value.Flag("read"),
+            ZhihuJson.Optional(rawHtml));
     }
 }

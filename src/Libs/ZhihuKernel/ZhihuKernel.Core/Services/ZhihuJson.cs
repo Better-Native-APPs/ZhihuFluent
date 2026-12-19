@@ -157,10 +157,38 @@ internal static class ZhihuJson
         if (author.Get("member").ValueKind == JsonValueKind.Object)
             author = author.Get("member");
         var reply = value.Get("reply_to_author");
-        var children = value.Get("child_comments");
-        return new(value.Text("id"), User(author), parser.ExtractPlainText(value.Text("content"), int.MaxValue),
-            value.Number("like_count"), value.Flag("is_liked") || value.Flag("voting"), value.Time("created_time"),
+        var rawHtml = value.Text("content");
+        var likeCount = value.Get("like_count").ValueKind is not (JsonValueKind.Undefined or JsonValueKind.Null)
+            ? value.Number("like_count")
+            : value.Number("vote_count");
+        var isLiked = value.Flag("liked") || value.Flag("is_liked") || value.Flag("voting");
+        string? ipLocation = null;
+        foreach (var tag in value.Get("comment_tag").Elements())
+        {
+            if (tag.ValueKind == JsonValueKind.Object &&
+                string.Equals(tag.Text("type"), "ip_info", StringComparison.OrdinalIgnoreCase))
+            {
+                ipLocation = Optional(tag.Text("text"));
+                if (ipLocation is not null)
+                    break;
+            }
+        }
+        var childComments = value.Get("child_comments")
+            .Elements()
+            .Where(c => c.ValueKind == JsonValueKind.Object)
+            .Select(c => Comment(c, parser))
+            .ToArray();
+        return new(
+            value.Text("id"),
+            User(author),
+            parser.ExtractPlainText(rawHtml, int.MaxValue),
+            likeCount,
+            isLiked,
+            value.Time("created_time"),
             Optional(First(reply.Text("name"), reply.Get("member").Text("name"))),
-            value.Number("child_comment_count"), children.Elements().Select(c => Comment(c, parser)).ToArray());
+            value.Number("child_comment_count"),
+            childComments,
+            rawHtml,
+            ipLocation);
     }
 }

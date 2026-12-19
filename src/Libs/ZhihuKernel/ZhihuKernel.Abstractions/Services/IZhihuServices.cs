@@ -68,6 +68,13 @@ public interface IZhihuCommentService
         string targetId,
         string? nextUrl = null,
         int limit = 20,
+        string orderBy = "score",
+        CancellationToken cancellationToken = default);
+
+    Task<ZhihuPagedResult<ZhihuComment>> GetChildCommentsAsync(
+        string rootCommentId,
+        string? nextUrl = null,
+        int limit = 20,
         CancellationToken cancellationToken = default);
 
     Task<ZhihuComment> PostCommentAsync(

@@ -43,7 +43,6 @@ public sealed partial class SettingsPage : Page
     {
         _loading = true;
         var settings = _settings.Current;
-        LayoutCombo.SelectedIndex = (int)settings.ReadLayoutMode;
         ThemeCombo.SelectedIndex = (int)settings.ThemeMode;
         FontSizeBox.Value = settings.FontSize;
         LineHeightBox.Value = settings.LineHeight;
@@ -70,14 +69,13 @@ public sealed partial class SettingsPage : Page
 
     private void SaveSettings()
     {
-        if (_loading || LayoutCombo.SelectedIndex < 0 || ThemeCombo.SelectedIndex < 0 ||
+        if (_loading || ThemeCombo.SelectedIndex < 0 ||
             !double.IsFinite(FontSizeBox.Value) || !double.IsFinite(LineHeightBox.Value) ||
             !double.IsFinite(ReadingWidthBox.Value) || !double.IsFinite(PollIntervalBox.Value)) return;
         try
         {
             _settings.Update(_settings.Current with
             {
-                ReadLayoutMode = (ReadLayoutMode)LayoutCombo.SelectedIndex,
                 ThemeMode = (ThemeMode)ThemeCombo.SelectedIndex,
                 FontSize = FontSizeBox.Value,
                 LineHeight = LineHeightBox.Value,
@@ -88,9 +86,9 @@ public sealed partial class SettingsPage : Page
                 EnableToastNotifications = ToastSwitch.IsOn,
                 PollIntervalMinutes = (int)PollIntervalBox.Value
             });
-            SettingsNotice.IsOpen = false;
+            CloseNotice();
         }
-        catch (Exception ex) { ShowError("设置未保存", ex.Message); }
+        catch (Exception ex) { ShowNotice("设置未保存", ex.Message, InfoBarSeverity.Error); }
     }
 
     private async void RefreshSession_Click(object sender, RoutedEventArgs args)
@@ -101,12 +99,12 @@ public sealed partial class SettingsPage : Page
         {
             var refreshed = await _auth.RefreshSessionAsync();
             UpdateAccount();
-            SettingsNotice.Severity = refreshed ? InfoBarSeverity.Informational : InfoBarSeverity.Warning;
-            SettingsNotice.Title = "登录状态";
-            SettingsNotice.Message = refreshed ? "登录状态已刷新并安全保存" : "登录状态未能刷新，请重新登录。";
-            SettingsNotice.IsOpen = true;
+            ShowNotice(
+                "登录状态",
+                refreshed ? "登录状态已刷新并安全保存" : "登录状态未能刷新，请重新登录。",
+                refreshed ? InfoBarSeverity.Informational : InfoBarSeverity.Warning);
         }
-        catch (Exception ex) { ShowError("登录状态刷新失败", ex.Message); }
+        catch (Exception ex) { ShowNotice("登录状态刷新失败", ex.Message, InfoBarSeverity.Error); }
         finally
         {
             RefreshSessionButton.IsEnabled = true;
@@ -123,7 +121,7 @@ public sealed partial class SettingsPage : Page
             await _auth.SignOutAsync();
             App.Current.SwitchToStartup(clearWebCookies: true);
         }
-        catch (Exception ex) { ShowError("退出登录失败", ex.Message); }
+        catch (Exception ex) { ShowNotice("退出登录失败", ex.Message, InfoBarSeverity.Error); }
         finally
         {
             SignOutButton.IsEnabled = true;
@@ -134,11 +132,23 @@ public sealed partial class SettingsPage : Page
     private void TestNotification_Click(object sender, RoutedEventArgs args) =>
         App.Services.GetRequiredService<WindowsNotificationService>().SendTestNotification();
 
-    private void ShowError(string title, string message)
+    private void SettingsNotice_Closed(InfoBar sender, InfoBarClosedEventArgs args)
     {
-        SettingsNotice.Severity = InfoBarSeverity.Error;
+        SettingsNotice.Visibility = Visibility.Collapsed;
+    }
+
+    private void CloseNotice()
+    {
+        SettingsNotice.IsOpen = false;
+        SettingsNotice.Visibility = Visibility.Collapsed;
+    }
+
+    private void ShowNotice(string title, string message, InfoBarSeverity severity)
+    {
+        SettingsNotice.Severity = severity;
         SettingsNotice.Title = title;
         SettingsNotice.Message = message;
+        SettingsNotice.Visibility = Visibility.Visible;
         SettingsNotice.IsOpen = true;
     }
 }

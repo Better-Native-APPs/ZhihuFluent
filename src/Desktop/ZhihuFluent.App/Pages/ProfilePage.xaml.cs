@@ -2,12 +2,18 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Media;
+using Microsoft.UI.Xaml.Navigation;
 using ZhihuFluent.App.Rendering;
 using ZhihuFluent.App.Services;
 using ZhihuKernel.Abstractions.Models;
 using ZhihuKernel.Abstractions.Services;
+using FluentSymbol = FluentIcons.Common.Symbol;
+using FluentSymbolIcon = FluentIcons.WinUI.SymbolIcon;
 
 namespace ZhihuFluent.App.Pages;
+
+public sealed record ProfileNavigationRequest(string InitialTab = "answers");
 
 public sealed partial class ProfilePage : Page
 {
@@ -18,12 +24,14 @@ public sealed partial class ProfilePage : Page
     private CancellationTokenSource? _lifetime;
     private CancellationTokenSource? _contentCancellation;
     private ZhihuUser? _user;
+    private string _pendingTab = "answers";
     private int _offset;
     private bool _isEnd;
     private bool _loaded;
     private bool _profileLoading;
     private bool _contentLoading;
     private bool _signingOut;
+    private bool _suppressTabSelection;
 
     private string ActiveTab => ProfileTabs.SelectedItem?.Tag as string ?? "answers";
 
@@ -37,11 +45,36 @@ public sealed partial class ProfilePage : Page
         Unloaded += OnUnloaded;
     }
 
+    protected override void OnNavigatedTo(NavigationEventArgs e)
+    {
+        base.OnNavigatedTo(e);
+        if (e.Parameter is ProfileNavigationRequest request && !string.IsNullOrWhiteSpace(request.InitialTab))
+            _pendingTab = request.InitialTab;
+        SelectTab(_pendingTab);
+    }
+
+    private void SelectTab(string tab)
+    {
+        var target = tab switch
+        {
+            "articles" => ArticlesTab,
+            "bookmarks" => BookmarksTab,
+            _ => AnswersTab
+        };
+        if (ReferenceEquals(ProfileTabs.SelectedItem, target)) return;
+        _suppressTabSelection = true;
+        try { ProfileTabs.SelectedItem = target; }
+        finally { _suppressTabSelection = false; }
+    }
+
+    public Task RefreshAsync() => RefreshProfileAsync();
+
     private async void OnLoaded(object sender, RoutedEventArgs args)
     {
         if (_loaded) return;
         _loaded = true;
         _lifetime = new CancellationTokenSource();
+        SelectTab(_pendingTab);
         await RefreshProfileAsync();
     }
 
@@ -64,9 +97,8 @@ public sealed partial class ProfilePage : Page
         if (!_loaded || _lifetime is null || _profileLoading || _signingOut) return;
         var token = _lifetime.Token;
         _profileLoading = true;
-        RefreshProfileButton.IsEnabled = false;
         SignOutButton.IsEnabled = false;
-        ProfileNotice.IsOpen = false;
+        CloseNotice();
         _user = _auth.CurrentUser;
         ApplyProfile(_user);
         try
@@ -96,7 +128,6 @@ public sealed partial class ProfilePage : Page
             if (!token.IsCancellationRequested)
             {
                 _profileLoading = false;
-                RefreshProfileButton.IsEnabled = !_signingOut;
                 SignOutButton.IsEnabled = !_signingOut;
             }
         }
@@ -159,7 +190,7 @@ public sealed partial class ProfilePage : Page
         EmptyContentText.Text = tab switch
         {
             "articles" => "暂无文章",
-            "bookmarks" => "暂无收藏",
+            "bookmarks" => "暂无本地收藏",
             _ => "暂无回答"
         };
         try
@@ -175,7 +206,7 @@ public sealed partial class ProfilePage : Page
             {
                 var urlToken = _user?.UrlToken;
                 if (string.IsNullOrWhiteSpace(urlToken))
-                    throw new InvalidOperationException("账号资料暂不可用，请点击“刷新资料”重试。");
+                    throw new InvalidOperationException("账号资料暂不可用，请按 F5 或点击标题栏刷新重试。");
                 var page = tab == "articles"
                     ? await _client.Content.GetMemberArticlesAsync(urlToken, _offset, cancellationToken: token)
                     : await _client.Content.GetMemberAnswersAsync(urlToken, _offset, cancellationToken: token);
@@ -220,18 +251,25 @@ public sealed partial class ProfilePage : Page
     {
         var id = string.IsNullOrWhiteSpace(item.TargetId) ? item.Id : item.TargetId;
         if (!_itemKeys.Add($"{item.Kind}:{id}")) return;
-        var body = new StackPanel { Spacing = 10 };
+
+        var webUrl = BuildWebUrl(item, id);
+        var body = new StackPanel { Spacing = 8 };
         body.Children.Add(new TextBlock
         {
             Text = item.Title,
-            Style = (Style)Application.Current.Resources["FeedTitleTextStyle"]
+            Style = (Style)Application.Current.Resources["FeedTitleTextStyle"],
+            FontSize = 16,
+            LineHeight = 24
         });
-        body.Children.Add(new TextBlock
+        if (!string.IsNullOrWhiteSpace(item.Excerpt))
         {
-            Text = item.Excerpt,
-            Style = (Style)Application.Current.Resources["FeedExcerptTextStyle"],
-            MaxLines = 2
-        });
+            body.Children.Add(new TextBlock
+            {
+                Text = item.Excerpt,
+                Style = (Style)Application.Current.Resources["FeedExcerptTextStyle"],
+                MaxLines = 2
+            });
+        }
         var date = item.UpdatedTime > DateTimeOffset.UnixEpoch ? item.UpdatedTime : item.CreatedTime;
         var metadata = $"{item.VoteupCount:N0} 赞同 · {item.CommentCount:N0} 评论";
         if (date > DateTimeOffset.UnixEpoch) metadata += $" · {date.ToLocalTime():yyyy-MM-dd}";
@@ -240,37 +278,78 @@ public sealed partial class ProfilePage : Page
             Text = metadata,
             Style = (Style)Application.Current.Resources["FeedMetadataTextStyle"]
         });
+
+        var flyout = new MenuFlyout();
+        var openInBrowser = new MenuFlyoutItem
+        {
+            Text = "在浏览器中打开",
+            Icon = new FluentSymbolIcon { Symbol = FluentSymbol.Open }
+        };
+        openInBrowser.Click += async (_, _) => await NativeZhihuDocumentRenderer.OpenExternalAsync(webUrl);
+        var copyLink = new MenuFlyoutItem
+        {
+            Text = "复制链接",
+            Icon = new FluentSymbolIcon { Symbol = FluentSymbol.Copy }
+        };
+        copyLink.Click += (_, _) => NativeZhihuDocumentRenderer.CopyToClipboard(webUrl);
+        flyout.Items.Add(openInBrowser);
+        flyout.Items.Add(copyLink);
+
         var open = new Button
         {
             Content = body,
             Style = (Style)Application.Current.Resources["FluentSubtleButtonStyle"],
             HorizontalAlignment = HorizontalAlignment.Stretch,
             HorizontalContentAlignment = HorizontalAlignment.Stretch,
-            Padding = new Thickness(20),
-            CornerRadius = new CornerRadius(8)
+            Padding = new Thickness(20, 16, 20, 16),
+            CornerRadius = new CornerRadius(10),
+            ContextFlyout = flyout
         };
         AutomationProperties.SetName(open, item.Title);
-        open.Click += (_, _) => App.Current.MainWindow?.OpenTarget(item.Kind, id);
+        open.Click += (_, _) =>
+        {
+            if (item.Kind == ZhihuContentKind.Answer && !string.IsNullOrWhiteSpace(item.QuestionId))
+                App.Current.MainWindow?.NavigateToReader(new ReaderNavigationRequest(item.Kind, id, item.QuestionId, item.Title));
+            else
+                App.Current.MainWindow?.OpenTarget(item.Kind, id);
+        };
+
         ProfileCards.Children.Add(new Border
         {
             Style = (Style)Application.Current.Resources["FluentCardStyle"],
             Padding = new Thickness(0),
+            CornerRadius = new CornerRadius(10),
             Child = open
         });
     }
 
-    private async void RefreshProfile_Click(object sender, RoutedEventArgs args) => await RefreshProfileAsync();
+    private static string BuildWebUrl(ZhihuFeedItem item, string id) => item.Kind switch
+    {
+        ZhihuContentKind.Article => $"https://zhuanlan.zhihu.com/p/{id}",
+        ZhihuContentKind.Question => $"https://www.zhihu.com/question/{(string.IsNullOrWhiteSpace(item.QuestionId) ? id : item.QuestionId)}",
+        ZhihuContentKind.Pin => $"https://www.zhihu.com/pin/{id}",
+        _ => !string.IsNullOrWhiteSpace(item.QuestionId)
+            ? $"https://www.zhihu.com/question/{item.QuestionId}/answer/{id}"
+            : $"https://www.zhihu.com/answer/{id}"
+    };
+
+    private async void ProfileScroll_ViewChanged(object sender, ScrollViewerViewChangedEventArgs args)
+    {
+        if (_contentLoading || _isEnd || _profileLoading || _signingOut) return;
+        if (ProfileScroll.ScrollableHeight > 0 && ProfileScroll.VerticalOffset >= ProfileScroll.ScrollableHeight - 240)
+            await LoadItemsAsync(reset: false);
+    }
 
     private async void ProfileTabs_SelectionChanged(SelectorBar sender, SelectorBarSelectionChangedEventArgs args)
     {
-        if (!_loaded || _profileLoading || _signingOut) return;
-        ProfileNotice.IsOpen = false;
+        if (_suppressTabSelection || !_loaded || _profileLoading || _signingOut) return;
+        CloseNotice();
         await LoadItemsAsync(reset: true);
     }
 
     private async void LoadMore_Click(object sender, RoutedEventArgs args)
     {
-        ProfileNotice.IsOpen = false;
+        CloseNotice();
         await LoadItemsAsync(reset: false);
     }
 
@@ -281,7 +360,6 @@ public sealed partial class ProfilePage : Page
         if (!_loaded || _lifetime is null || _signingOut || _profileLoading) return;
         var token = _lifetime.Token;
         _signingOut = true;
-        RefreshProfileButton.IsEnabled = false;
         AccountSettingsButton.IsEnabled = false;
         SignOutButton.IsEnabled = false;
         ProfileTabs.IsEnabled = false;
@@ -305,10 +383,20 @@ public sealed partial class ProfilePage : Page
                 AccountSettingsButton.IsEnabled = true;
                 SignOutButton.IsEnabled = true;
                 ProfileTabs.IsEnabled = true;
-                RefreshProfileButton.IsEnabled = !_profileLoading;
                 LoadMoreButton.IsEnabled = !_contentLoading;
             }
         }
+    }
+
+    private void ProfileNotice_Closed(InfoBar sender, InfoBarClosedEventArgs args)
+    {
+        ProfileNotice.Visibility = Visibility.Collapsed;
+    }
+
+    private void CloseNotice()
+    {
+        ProfileNotice.IsOpen = false;
+        ProfileNotice.Visibility = Visibility.Collapsed;
     }
 
     private void ShowNotice(string title, string message, InfoBarSeverity severity = InfoBarSeverity.Error)
@@ -316,6 +404,7 @@ public sealed partial class ProfilePage : Page
         ProfileNotice.Severity = severity;
         ProfileNotice.Title = title;
         ProfileNotice.Message = message;
+        ProfileNotice.Visibility = Visibility.Visible;
         ProfileNotice.IsOpen = true;
     }
 }

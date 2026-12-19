@@ -298,6 +298,292 @@ public sealed class EnhancementTests
         });
     }
 
+    [Fact]
+    public async Task HttpSessionSignsAndNormalizesApexZhihuApiHost()
+    {
+        const string apexUrl = "https://zhihu.com/api/v4/comment_v5/answers/123/root_comment?order_by=score&limit=20&offset=abc";
+        var cookies = new CookieContainer();
+        var handler = new TestHttpHandler(cookies, TestHttpHandler.Response(200, """{"data":[],"paging":{"is_end":true}}"""));
+        using var session = new ZhihuHttpSession(cookies, new ZhihuZse96Signer(), handler);
+        session.ApplyCookies(new ZhihuSessionCookies("session", "device", "csrf"));
+
+        await session.GetJsonAsync(apexUrl, signFirst: true);
+
+        var request = Assert.Single(handler.Requests);
+        Assert.Equal("www.zhihu.com", request.Uri.Host);
+        Assert.Equal("/api/v4/comment_v5/answers/123/root_comment", request.Uri.AbsolutePath);
+        Assert.Equal("?order_by=score&limit=20&offset=abc", request.Uri.Query);
+        Assert.Equal(ZhihuZse96Signer.Zse93, request.Headers["x-zse-93"]);
+        Assert.Equal(new ZhihuZse96Signer().SignUrl(request.Uri.AbsoluteUri, "device"), request.Headers["x-zse-96"]);
+        Assert.True(request.Headers.ContainsKey("sec-ch-ua"));
+        Assert.Equal("cors", request.Headers["sec-fetch-mode"]);
+        Assert.Equal("same-origin", request.Headers["sec-fetch-site"]);
+    }
+
+    [Fact]
+    public async Task CommentServiceParsesV5IpLocationRawHtmlVoteCountAndSkipsInvalidChildItems()
+    {
+        const string json = """
+            {
+              "data": [
+                {
+                  "id": "c-1",
+                  "author": { "member": { "id": "u-1", "name": "评论者A", "url_token": "user-a" } },
+                  "content": "<p>支持 <b>观点</b> <a class=\"comment_img\" href=\"https://pic1.zhimg.com/c.jpg\">查看图片</a></p>",
+                  "vote_count": 18,
+                  "liked": true,
+                  "created_time": 1700000000,
+                  "child_comment_count": 1,
+                  "comment_tag": [
+                    { "type": "author_tag", "text": "作者" },
+                    { "type": "ip_info", "text": "IP 属地上海" }
+                  ],
+                  "child_comments": [
+                    "non-object-sentinel",
+                    {
+                      "id": "c-2",
+                      "author": { "id": "u-2", "name": "回复者B", "url_token": "user-b" },
+                      "content": "同意",
+                      "like_count": 3,
+                      "is_liked": false,
+                      "created_time": 1700000100,
+                      "reply_to_author": { "member": { "name": "评论者A" } }
+                    }
+                  ]
+                }
+              ],
+              "paging": {
+                "is_end": false,
+                "next": "https://zhihu.com/api/v4/comment_v5/answers/42/root_comment?offset=next1",
+                "totals": 10
+              }
+            }
+            """;
+        using var session = CreateSession(out var handler, json, """{"data":[],"paging":{"is_end":true}}""");
+        var service = new ZhihuCommentService(session, new ZhihuHtmlDocumentParser());
+
+        var first = await service.GetCommentsAsync(ZhihuContentKind.Answer, "42", orderBy: "ts");
+        var comment = Assert.Single(first.Items);
+        Assert.Equal("c-1", comment.Id);
+        Assert.Equal("评论者A", comment.Author.Name);
+        Assert.Equal(18, comment.LikeCount);
+        Assert.True(comment.IsLiked);
+        Assert.Equal("IP 属地上海", comment.IpLocation);
+        Assert.Contains("comment_img", comment.RawHtml);
+        Assert.Contains("支持 观点", comment.Content);
+        var child = Assert.Single(comment.ChildComments!);
+        Assert.Equal("c-2", child.Id);
+        Assert.Equal("回复者B", child.Author.Name);
+        Assert.Equal("评论者A", child.ReplyToAuthor);
+        Assert.Equal(3, child.LikeCount);
+
+        var second = await service.GetCommentsAsync(ZhihuContentKind.Answer, "42", nextUrl: first.NextUrl);
+        Assert.True(second.IsEnd);
+        Assert.Equal(2, handler.Requests.Count);
+        Assert.Contains("/api/v4/comment_v5/answers/42/root_comment", handler.Requests[0].Uri.AbsolutePath);
+        Assert.Contains("order_by=ts", handler.Requests[0].Uri.Query);
+        Assert.True(handler.Requests[0].Headers.ContainsKey("x-zse-96"));
+        Assert.Equal("www.zhihu.com", handler.Requests[1].Uri.Host);
+        Assert.True(handler.Requests[1].Headers.ContainsKey("x-zse-96"));
+    }
+
+    [Fact]
+    public async Task CommentServiceFallsBackThroughV5RootCommentsAndLegacyCommentsEndpoints()
+    {
+        var cookies = new CookieContainer();
+        var handler = new TestHttpHandler(cookies,
+            TestHttpHandler.Response(403, """{"error":{"code":10003,"message":"请求参数异常"}}"""),
+            TestHttpHandler.Response(400, """{"error":{"code":400,"message":"bad request"}}"""),
+            TestHttpHandler.Response(200, """
+                {
+                  "data": [
+                    {
+                      "id": "legacy-1",
+                      "author": { "id": "u-9", "name": "用户C" },
+                      "content": "<p>兜底评论</p>",
+                      "vote_count": 5,
+                      "voting": true,
+                      "created_time": 1700000200
+                    }
+                  ],
+                  "paging": { "is_end": true }
+                }
+                """));
+        using var session = new ZhihuHttpSession(cookies, new ZhihuZse96Signer(), handler);
+        session.AddCookie("d_c0", "device");
+        var service = new ZhihuCommentService(session, new ZhihuHtmlDocumentParser());
+
+        var page = await service.GetCommentsAsync(ZhihuContentKind.Pin, "999", limit: 10);
+
+        var item = Assert.Single(page.Items);
+        Assert.Equal("legacy-1", item.Id);
+        Assert.Equal("兜底评论", item.Content);
+        Assert.Equal(5, item.LikeCount);
+        Assert.True(item.IsLiked);
+        Assert.Equal(3, handler.Requests.Count);
+        Assert.Equal("/api/v4/comment_v5/pins/999/root_comment", handler.Requests[0].Uri.AbsolutePath);
+        Assert.Equal("/api/v4/pins/999/root_comments", handler.Requests[1].Uri.AbsolutePath);
+        Assert.Equal("/api/v4/pins/999/comments", handler.Requests[2].Uri.AbsolutePath);
+    }
+
+    [Fact]
+    public async Task CommentServiceGetChildCommentsFallsBackOn404AndSupportsQuestions()
+    {
+        var cookies = new CookieContainer();
+        var handler = new TestHttpHandler(cookies,
+            TestHttpHandler.Response(404, """{"error":{"code":404,"message":"not found"}}"""),
+            TestHttpHandler.Response(200, """
+                {
+                  "data": [
+                    {
+                      "id": "child-10",
+                      "author": { "id": "u-10", "name": "子评论作者" },
+                      "content": "<p>子评论内容</p>",
+                      "like_count": 2,
+                      "created_time": 1700000300
+                    }
+                  ],
+                  "paging": { "is_end": true }
+                }
+                """),
+            TestHttpHandler.Response(200, """{"data":[],"paging":{"is_end":true}}"""));
+        using var session = new ZhihuHttpSession(cookies, new ZhihuZse96Signer(), handler);
+        session.AddCookie("d_c0", "device");
+        var service = new ZhihuCommentService(session, new ZhihuHtmlDocumentParser());
+
+        var children = await service.GetChildCommentsAsync("root-77", limit: 15);
+        var child = Assert.Single(children.Items);
+        Assert.Equal("child-10", child.Id);
+        Assert.Equal("子评论内容", child.Content);
+        Assert.Equal("/api/v4/comment_v5/comment/root-77/child_comment", handler.Requests[0].Uri.AbsolutePath);
+        Assert.Equal("/api/v4/comments/root-77/child_comments", handler.Requests[1].Uri.AbsolutePath);
+
+        var questionComments = await service.GetCommentsAsync(ZhihuContentKind.Question, "1001");
+        Assert.Empty(questionComments.Items);
+        Assert.Equal("/api/v4/comment_v5/questions/1001/root_comment", handler.Requests[2].Uri.AbsolutePath);
+    }
+
+    [Fact]
+    public async Task NotificationServicePreservesRawHtml()
+    {
+        const string json = """
+            {
+              "data": [
+                {
+                  "id": "n-1",
+                  "type": "comment",
+                  "title": "新回复",
+                  "content": { "html": "<p>提到了 <strong>你</strong></p>", "text": "提到了 你" },
+                  "target": { "id": "123", "type": "answer", "url": "https://www.zhihu.com/answer/123" },
+                  "created_time": 1700000000,
+                  "is_read": false
+                }
+              ],
+              "paging": { "is_end": true }
+            }
+            """;
+        using var session = CreateSession(out _, json);
+        var service = new ZhihuNotificationService(session, new ZhihuHtmlDocumentParser());
+
+        var page = await service.GetRecentNotificationsAsync();
+        var item = Assert.Single(page.Items);
+        Assert.Equal("提到了 你", item.Summary);
+        Assert.Equal("<p>提到了 <strong>你</strong></p>", item.RawHtml);
+    }
+
+    [Fact]
+    public void ParserUnwrapsZhihuRedirectLinksAndParsesCommentImagesAndHighlightCode()
+    {
+        const string html = """
+            <p>访问 <a href="https://link.zhihu.com/?target=https%3A%2F%2Fexample.com%2Fdocs%3Fa%3D1%26b%3D2">文档</a>
+            和 <a href="http://link.zhihu.com/?target=https%3A%2F%2Fgithub.com%2Fdotnet">仓库</a>，
+            H<sub>2</sub>O<sup>+</sup> <u>重点</u> <mark>高亮</mark>
+            <a class="comment_img" href="//pic1.zhimg.com/comment-pic.jpg" data-width="320" data-height="240">查看图片</a></p>
+            <div class="highlight"><pre><code class="language-python">def hello():
+                return 42</code></pre></div>
+            """;
+        var parser = new ZhihuHtmlDocumentParser();
+        var doc = parser.Parse(html);
+
+        var paragraph = Assert.IsType<ParagraphBlock>(doc.Blocks[0]);
+        var links = paragraph.Inlines.OfType<LinkInline>().ToArray();
+        Assert.Equal(2, links.Length);
+        Assert.Equal("https://example.com/docs?a=1&b=2", links[0].Url);
+        Assert.Equal("https://github.com/dotnet", links[1].Url);
+        var plain = parser.ExtractPlainText(html);
+        Assert.Contains("H2O+", plain);
+        Assert.Contains("重点", plain);
+        Assert.Contains("高亮", plain);
+
+        var image = Assert.IsType<ImageBlock>(doc.Blocks[1]);
+        Assert.Equal("https://pic1.zhimg.com/comment-pic.jpg", image.Url);
+        Assert.Equal("查看图片", image.Caption);
+        Assert.Equal(320, image.Width);
+        Assert.Equal(240, image.Height);
+
+        var code = Assert.IsType<CodeBlock>(doc.Blocks[2]);
+        Assert.Equal("python", code.Language);
+        Assert.Equal("def hello():\n    return 42", code.Code);
+    }
+
+    [Fact]
+    public void ParserAutoDetectsMarkdownAndPreservesPlainTextParagraph()
+    {
+        const string markdown = """
+            ## 核心结论
+
+            这是一段包含 **加粗**、*斜体*、`inline()`、[外部链接](https://link.zhihu.com/?target=https%3A%2F%2Fexample.org%2Fpage) 和 $E=mc^2$ 的段落。
+
+            > 引用一条说明
+
+            - 第一项
+            - 第二项
+
+            1. 有序一
+            2. 有序二
+
+            ```csharp
+            var x = 1;
+              x++;
+            ```
+            """;
+        var parser = new ZhihuHtmlDocumentParser();
+        var doc = parser.Parse(markdown);
+
+        Assert.Equal(6, doc.Blocks.Count);
+
+        var heading = Assert.IsType<HeadingBlock>(doc.Blocks[0]);
+        Assert.Equal(2, heading.Level);
+        Assert.Equal("核心结论", Assert.IsType<TextInline>(Assert.Single(heading.Inlines)).Text);
+
+        var paragraph = Assert.IsType<ParagraphBlock>(doc.Blocks[1]);
+        Assert.Contains(paragraph.Inlines, i => i is BoldInline);
+        Assert.Contains(paragraph.Inlines, i => i is ItalicInline);
+        Assert.Contains(paragraph.Inlines, i => i is CodeInline c && c.Code == "inline()");
+        Assert.Contains(paragraph.Inlines, i => i is LinkInline l && l.Url == "https://example.org/page");
+        Assert.Contains(paragraph.Inlines, i => i is MathInline m && m.Tex == "E=mc^2");
+
+        var quote = Assert.IsType<QuoteBlock>(doc.Blocks[2]);
+        Assert.IsType<ParagraphBlock>(Assert.Single(quote.Blocks));
+
+        var bulletList = Assert.IsType<ListBlock>(doc.Blocks[3]);
+        Assert.False(bulletList.Ordered);
+        Assert.Equal(2, bulletList.Items.Count);
+
+        var orderedList = Assert.IsType<ListBlock>(doc.Blocks[4]);
+        Assert.True(orderedList.Ordered);
+        Assert.Equal(2, orderedList.Items.Count);
+
+        var code = Assert.IsType<CodeBlock>(doc.Blocks[5]);
+        Assert.Equal("csharp", code.Language);
+        Assert.Equal("var x = 1;\n  x++;", code.Code);
+
+        // Plain text without Markdown syntax stays a normal ParagraphBlock.
+        var plainDoc = parser.Parse("普通纯文本，没有标记语法。");
+        var plainParagraph = Assert.IsType<ParagraphBlock>(Assert.Single(plainDoc.Blocks));
+        Assert.Equal("普通纯文本，没有标记语法。", Assert.IsType<TextInline>(Assert.Single(plainParagraph.Inlines)).Text);
+    }
+
     private static ZhihuHttpSession CreateSession(out TestHttpHandler handler, params string[] responses)
     {
         var cookies = new CookieContainer();

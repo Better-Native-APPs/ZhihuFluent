@@ -174,7 +174,14 @@ public sealed class ZhihuHttpSession : IDisposable
             !(uri.Host.Equals("zhihu.com", StringComparison.OrdinalIgnoreCase) ||
               uri.Host.EndsWith(".zhihu.com", StringComparison.OrdinalIgnoreCase)))
             throw new ArgumentException("Only HTTPS Zhihu endpoints are supported.", nameof(url));
-        var webApi = uri.Host == "www.zhihu.com" &&
+        if (uri.Host.Equals("zhihu.com", StringComparison.OrdinalIgnoreCase) &&
+            uri.AbsolutePath.StartsWith("/api/", StringComparison.OrdinalIgnoreCase))
+        {
+            uri = new Uri(WebRoot, uri.PathAndQuery + uri.Fragment);
+        }
+        var isWebHost = uri.Host.Equals("www.zhihu.com", StringComparison.OrdinalIgnoreCase) ||
+            uri.Host.Equals("zhihu.com", StringComparison.OrdinalIgnoreCase);
+        var webApi = isWebHost &&
             (uri.AbsolutePath.StartsWith("/api/v4/", StringComparison.Ordinal) ||
              uri.AbsolutePath.StartsWith("/api/v3/", StringComparison.Ordinal));
         try
@@ -187,7 +194,7 @@ public sealed class ZhihuHttpSession : IDisposable
                 request.Headers.TryAddWithoutValidation("User-Agent", UserAgent);
                 request.Headers.TryAddWithoutValidation("Accept", "application/json, text/plain, */*");
                 request.Headers.TryAddWithoutValidation("Accept-Language", "zh-CN,zh;q=0.9,en;q=0.8");
-                if (uri.Host == "www.zhihu.com")
+                if (isWebHost)
                 {
                     request.Headers.TryAddWithoutValidation("sec-ch-ua", "\"Chromium\";v=\"131\", \"Google Chrome\";v=\"131\", \"Not_A Brand\";v=\"24\"");
                     request.Headers.TryAddWithoutValidation("sec-ch-ua-mobile", "?0");
@@ -216,7 +223,7 @@ public sealed class ZhihuHttpSession : IDisposable
                     request.Content.Headers.ContentType.CharSet ??= "utf-8";
                 }
                 var dc0 = GetCookie("d_c0");
-                var signed = signatureRetried || (uri.Host == "www.zhihu.com" && dc0.Length > 0 &&
+                var signed = signatureRetried || (isWebHost && dc0.Length > 0 &&
                     (signFirst || (webApi && HasAuthToken && method == HttpMethod.Get)));
                 if (signed)
                 {

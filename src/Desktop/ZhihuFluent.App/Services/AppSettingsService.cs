@@ -8,6 +8,7 @@ public enum ThemeMode { System, Light, Dark }
 
 public sealed record AppSettings
 {
+    public int SettingsVersion { get; init; } = 2;
     public ReadLayoutMode ReadLayoutMode { get; init; } = ReadLayoutMode.ProgressiveSplit;
     public ThemeMode ThemeMode { get; init; } = ThemeMode.System;
     public double FontSize { get; init; } = 16;
@@ -40,7 +41,21 @@ public sealed class AppSettingsService
         try
         {
             if (File.Exists(_path))
-                Current = Normalize(JsonSerializer.Deserialize<AppSettings>(File.ReadAllText(_path), JsonOptions) ?? new());
+            {
+                var raw = File.ReadAllText(_path);
+                var loaded = JsonSerializer.Deserialize<AppSettings>(raw, JsonOptions) ?? new();
+                var hasVersion = raw.Contains("\"SettingsVersion\"", StringComparison.Ordinal);
+                if (!hasVersion || loaded.SettingsVersion < 2)
+                {
+                    loaded = loaded with { SettingsVersion = 2, CollapseImagesByDefault = false };
+                    Current = Normalize(loaded);
+                    try { SaveFile(Current); } catch { }
+                }
+                else
+                {
+                    Current = Normalize(loaded);
+                }
+            }
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
         {
@@ -50,13 +65,18 @@ public sealed class AppSettingsService
 
     public void Update(AppSettings settings)
     {
-        var normalized = Normalize(settings);
+        var normalized = Normalize(settings with { SettingsVersion = 2 });
+        SaveFile(normalized);
+        Current = normalized;
+        Changed?.Invoke(this, EventArgs.Empty);
+    }
+
+    private void SaveFile(AppSettings normalized)
+    {
         Directory.CreateDirectory(DataDirectory);
         var temporaryPath = _path + ".tmp";
         File.WriteAllText(temporaryPath, JsonSerializer.Serialize(normalized, JsonOptions));
         File.Move(temporaryPath, _path, overwrite: true);
-        Current = normalized;
-        Changed?.Invoke(this, EventArgs.Empty);
     }
 
     private static AppSettings Normalize(AppSettings value) => value with
