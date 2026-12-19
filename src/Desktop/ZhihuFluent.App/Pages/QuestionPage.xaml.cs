@@ -25,6 +25,7 @@ public sealed record QuestionNavigationRequest(string QuestionId, string? Initia
 public sealed partial class QuestionPage : Page
 {
     private readonly IZhihuClient _client;
+    private readonly AppSettingsService _settings;
     private readonly LocalBookmarkService _bookmarks;
     private readonly NativeZhihuDocumentRenderer _renderer;
     private readonly List<ZhihuAnswerDetail> _answers = [];
@@ -32,6 +33,7 @@ public sealed partial class QuestionPage : Page
     private QuestionNavigationRequest _request = new("");
     private ZhihuQuestionDetail? _detail;
     private CancellationTokenSource? _loadCancellation;
+    private string _sortBy = "default";
     private int _offset;
     private int _totalAnswerCount;
     private bool _loading;
@@ -39,6 +41,9 @@ public sealed partial class QuestionPage : Page
     private bool _failed;
     private bool _detailExpanded;
     private bool _detailNeedsCollapse;
+    private bool _isFollowingQuestion;
+    private bool _isGoodQuestion;
+    private bool _suppressSortSelection;
     private bool _hasLoadedOnce;
     private bool _pendingReload;
     private Storyboard? _commentsStoryboard;
@@ -49,6 +54,7 @@ public sealed partial class QuestionPage : Page
         InitializeComponent();
         NavigationCacheMode = NavigationCacheMode.Enabled;
         _client = App.Services.GetRequiredService<IZhihuClient>();
+        _settings = App.Services.GetRequiredService<AppSettingsService>();
         _bookmarks = App.Services.GetRequiredService<LocalBookmarkService>();
         _renderer = App.Services.GetRequiredService<NativeZhihuDocumentRenderer>();
         CommentsPane.CloseRequested += (_, _) => CloseComments();
@@ -63,6 +69,10 @@ public sealed partial class QuestionPage : Page
             (!_hasLoadedOnce || !string.Equals(incoming.QuestionId, _request.QuestionId, StringComparison.Ordinal)))
         {
             _request = incoming;
+            _sortBy = "default";
+            _suppressSortSelection = true;
+            try { SortBar.SelectedItem = SortDefaultItem; }
+            finally { _suppressSortSelection = false; }
             if (!string.IsNullOrWhiteSpace(incoming.InitialTitle))
                 QuestionTitleText.Text = incoming.InitialTitle;
             if (IsLoaded) _ = LoadQuestionAsync();
@@ -114,6 +124,9 @@ public sealed partial class QuestionPage : Page
         _detail = null;
         _detailExpanded = false;
         _detailNeedsCollapse = false;
+        _isFollowingQuestion = false;
+        _isGoodQuestion = false;
+        UpdateQuestionActionButtons();
         _answers.Clear();
         _answerIds.Clear();
         AnswerCards.Children.Clear();
@@ -124,10 +137,8 @@ public sealed partial class QuestionPage : Page
         ToggleDetailButton.Visibility = Visibility.Collapsed;
         QuestionStatsText.Visibility = Visibility.Collapsed;
         QuestionTitleText.Text = string.IsNullOrWhiteSpace(_request.InitialTitle) ? "正在加载问题…" : _request.InitialTitle;
-        AnswersLoadedText.Text = "";
         HideNotice();
         EmptyAnswersText.Visibility = Visibility.Collapsed;
-        AnswersEndCaption.Visibility = Visibility.Collapsed;
         AnswersRetryButton.Visibility = Visibility.Collapsed;
         InitialBusy.IsActive = true;
         InitialBusy.Visibility = Visibility.Visible;
@@ -137,7 +148,7 @@ public sealed partial class QuestionPage : Page
         try
         {
             var detailTask = TryGetDetailAsync(_request.QuestionId, token);
-            var answersTask = _client.Content.GetQuestionAnswersAsync(_request.QuestionId, offset: 0, limit: 15, cancellationToken: token);
+            var answersTask = _client.Content.GetQuestionAnswersAsync(_request.QuestionId, offset: 0, limit: 15, sortBy: _sortBy, cancellationToken: token);
             await Task.WhenAll(detailTask, answersTask);
             token.ThrowIfCancellationRequested();
 
@@ -176,6 +187,52 @@ public sealed partial class QuestionPage : Page
         catch (Exception) { return null; }
     }
 
+    private async Task ReloadAnswersOnlyAsync()
+    {
+        if (string.IsNullOrWhiteSpace(_request.QuestionId)) return;
+        _loadCancellation?.Cancel();
+        _loadCancellation?.Dispose();
+        _loadCancellation = new CancellationTokenSource();
+        var token = _loadCancellation.Token;
+
+        _loading = true;
+        _isEnd = false;
+        _failed = false;
+        _offset = 0;
+        _answers.Clear();
+        _answerIds.Clear();
+        AnswerCards.Children.Clear();
+        EmptyAnswersText.Visibility = Visibility.Collapsed;
+        AnswersRetryButton.Visibility = Visibility.Collapsed;
+        InitialBusy.IsActive = true;
+        InitialBusy.Visibility = Visibility.Visible;
+        try
+        {
+            var page = await _client.Content.GetQuestionAnswersAsync(_request.QuestionId, offset: 0, limit: 15, sortBy: _sortBy, cancellationToken: token);
+            token.ThrowIfCancellationRequested();
+            AppendAnswers(page, token);
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested) { }
+        catch (Exception ex)
+        {
+            if (!token.IsCancellationRequested)
+            {
+                _failed = true;
+                AnswersRetryButton.Visibility = Visibility.Visible;
+                ShowError("回答加载失败", ex);
+            }
+        }
+        finally
+        {
+            if (!token.IsCancellationRequested)
+            {
+                _loading = false;
+                InitialBusy.IsActive = false;
+                InitialBusy.Visibility = Visibility.Collapsed;
+            }
+        }
+    }
+
     private async Task LoadMoreAnswersAsync()
     {
         if (_loading || _isEnd || _loadCancellation is null) return;
@@ -187,7 +244,7 @@ public sealed partial class QuestionPage : Page
         MoreBusy.Visibility = Visibility.Visible;
         try
         {
-            var page = await _client.Content.GetQuestionAnswersAsync(_request.QuestionId, _offset, limit: 15, cancellationToken: token);
+            var page = await _client.Content.GetQuestionAnswersAsync(_request.QuestionId, _offset, limit: 15, sortBy: _sortBy, cancellationToken: token);
             token.ThrowIfCancellationRequested();
             AppendAnswers(page, token);
         }
@@ -240,6 +297,8 @@ public sealed partial class QuestionPage : Page
         }
 
         _totalAnswerCount = Math.Max(_totalAnswerCount, _detail.AnswerCount);
+        _isFollowingQuestion = _detail.IsFollowing;
+        UpdateQuestionActionButtons();
         var stats = new List<string> { $"{_detail.AnswerCount:N0} 个回答" };
         if (_detail.FollowerCount > 0) stats.Add($"{_detail.FollowerCount:N0} 人关注");
         if (_detail.VisitCount > 0) stats.Add($"{_detail.VisitCount:N0} 次浏览");
@@ -303,9 +362,25 @@ public sealed partial class QuestionPage : Page
         _isEnd = page.IsEnd || page.Items.Count == 0;
 
         AnswersHeaderText.Text = _totalAnswerCount > 0 ? $"全部回答 ({_totalAnswerCount:N0})" : "全部回答";
-        AnswersLoadedText.Text = _answers.Count > 0 ? $"已加载 {_answers.Count:N0} 条" : "";
         EmptyAnswersText.Visibility = _answers.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
-        AnswersEndCaption.Visibility = _isEnd && _answers.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private void UpdateQuestionActionButtons()
+    {
+        FollowQuestionLabel.Text = _isFollowingQuestion ? "已关注" : "关注问题";
+        FollowQuestionIcon.Symbol = _isFollowingQuestion ? FluentSymbol.Checkmark : FluentSymbol.Add;
+        FollowQuestionButton.Style = _isFollowingQuestion ? null : ResourceStyle("ZhihuVoteButtonStyle");
+        FollowQuestionButton.Padding = new Thickness(12, 6, 12, 6);
+        FollowQuestionButton.CornerRadius = new CornerRadius(6);
+
+        GoodQuestionLabel.Text = _isGoodQuestion ? "已赞好问题" : "好问题";
+        GoodQuestionIcon.IconVariant = _isGoodQuestion ? FluentIconVariant.Filled : FluentIconVariant.Regular;
+        GoodQuestionButton.Style = _isGoodQuestion ? ResourceStyle("ZhihuVoteButtonStyle") : null;
+        GoodQuestionButton.Padding = new Thickness(11, 6, 11, 6);
+        GoodQuestionButton.CornerRadius = new CornerRadius(6);
+
+        var cCount = _detail?.CommentCount ?? 0;
+        QuestionCommentsLabel.Text = cCount > 0 ? $"评论 {FormatCount(cCount)}" : "评论";
     }
 
     private Border BuildAnswerCard(ZhihuAnswerDetail answer, int index, CancellationToken token)
@@ -365,14 +440,17 @@ public sealed partial class QuestionPage : Page
         }
         content.Children.Add(authorRow);
 
-        // 4-line excerpt
-        var excerptText = _client.DocumentParser.ExtractPlainText(answer.RawHtml, 320);
+        // 4-line excerpt scaled to user reading font size
+        var excerptText = _client.DocumentParser.ExtractPlainText(answer.RawHtml, 340);
         if (!string.IsNullOrWhiteSpace(excerptText))
         {
+            var excerptSize = Math.Clamp(Math.Max(15, _settings.Current.FontSize - 1), 15, 22);
             content.Children.Add(new TextBlock
             {
                 Text = excerptText,
                 Style = ResourceStyle("FeedExcerptTextStyle"),
+                FontSize = excerptSize,
+                LineHeight = Math.Round(excerptSize * 1.62),
                 MaxLines = 4
             });
         }
@@ -687,6 +765,72 @@ public sealed partial class QuestionPage : Page
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested) { }
         catch (Exception) { }
+    }
+
+    private async void SortBar_SelectionChanged(SelectorBar sender, SelectorBarSelectionChangedEventArgs args)
+    {
+        if (_suppressSortSelection || !_hasLoadedOnce) return;
+        var nextSort = sender.SelectedItem?.Tag as string ?? "default";
+        if (string.Equals(nextSort, _sortBy, StringComparison.Ordinal)) return;
+        _sortBy = nextSort;
+        await ReloadAnswersOnlyAsync();
+    }
+
+    private async void FollowQuestion_Click(object sender, RoutedEventArgs args)
+    {
+        if (string.IsNullOrWhiteSpace(_request.QuestionId)) return;
+        var next = !_isFollowingQuestion;
+        FollowQuestionButton.IsEnabled = false;
+        try
+        {
+            if (!await _client.Content.SetFollowQuestionAsync(_request.QuestionId, next))
+                throw new InvalidOperationException("知乎未接受关注问题操作，请稍后重试。");
+            _isFollowingQuestion = next;
+            UpdateQuestionActionButtons();
+        }
+        catch (Exception ex) { ShowError("关注问题失败", ex); }
+        finally { FollowQuestionButton.IsEnabled = true; }
+    }
+
+    private async void GoodQuestion_Click(object sender, RoutedEventArgs args)
+    {
+        if (string.IsNullOrWhiteSpace(_request.QuestionId)) return;
+        var next = !_isGoodQuestion;
+        GoodQuestionButton.IsEnabled = false;
+        try
+        {
+            if (!await _client.Content.VoteGoodQuestionAsync(_request.QuestionId, next))
+                throw new InvalidOperationException("知乎未接受好问题操作，请稍后重试。");
+            _isGoodQuestion = next;
+            UpdateQuestionActionButtons();
+        }
+        catch (Exception ex) { ShowError("操作失败", ex); }
+        finally { GoodQuestionButton.IsEnabled = true; }
+    }
+
+    private async void QuestionComments_Click(object sender, RoutedEventArgs args)
+    {
+        if (string.IsNullOrWhiteSpace(_request.QuestionId)) return;
+        await ShowCommentsAsync(ZhihuContentKind.Question, _request.QuestionId, _detail?.CommentCount ?? 0);
+    }
+
+    private void QuestionShare_Click(object sender, RoutedEventArgs args)
+    {
+        if (string.IsNullOrWhiteSpace(_request.QuestionId)) return;
+        var url = $"https://www.zhihu.com/question/{_request.QuestionId}";
+        var title = _detail?.Title ?? QuestionTitleText.Text;
+        var flyout = new MenuFlyout();
+        var copyLink = new MenuFlyoutItem { Text = "复制问题链接", Icon = new FluentSymbolIcon { Symbol = FluentSymbol.Copy } };
+        copyLink.Click += (_, _) => CopyLink(url);
+        var copyTitleLink = new MenuFlyoutItem { Text = "复制标题与链接", Icon = new FluentSymbolIcon { Symbol = FluentSymbol.DocumentText } };
+        copyTitleLink.Click += (_, _) => CopyLink($"{title} - 知乎\n{url}");
+        var openBrowser = new MenuFlyoutItem { Text = "在浏览器中打开", Icon = new FluentSymbolIcon { Symbol = FluentSymbol.Open } };
+        openBrowser.Click += async (_, _) => await OpenInBrowserAsync(url);
+        flyout.Items.Add(copyLink);
+        flyout.Items.Add(copyTitleLink);
+        flyout.Items.Add(new MenuFlyoutSeparator());
+        flyout.Items.Add(openBrowser);
+        flyout.ShowAt(QuestionShareButton);
     }
 
     private void ToggleDetail_Click(object sender, RoutedEventArgs args)

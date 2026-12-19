@@ -2,14 +2,15 @@
     x:Class="ZhihuFluent.App.Pages.FeedPage"
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-    xmlns:controls="using:ZhihuFluent.App.Controls">
+    xmlns:controls="using:ZhihuFluent.App.Controls"
+    xmlns:icons="using:FluentIcons.WinUI">
     <Grid x:Name="FeedRoot" KeyDown="FeedRoot_KeyDown" SizeChanged="FeedRoot_SizeChanged">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
             <RowDefinition Height="*" />
         </Grid.RowDefinitions>
         <Border x:Name="FeedNoticeHost" Padding="24,12,24,0" Visibility="Collapsed">
-            <InfoBar x:Name="FeedNotice" IsOpen="False" Severity="Warning" MaxWidth="820"
+            <InfoBar x:Name="FeedNotice" IsOpen="False" Severity="Warning" MaxWidth="960"
                      HorizontalAlignment="Center" Closed="FeedNotice_Closed">
                 <StackPanel x:Name="FeedRecoveryActions" Orientation="Horizontal" Spacing="8" Visibility="Collapsed">
                     <Button Content="重试" Click="RefreshFeed_Click" />
@@ -20,7 +21,7 @@
         <ScrollViewer x:Name="FeedScroll" Grid.Row="1" HorizontalScrollBarVisibility="Disabled"
                       HorizontalContentAlignment="Stretch" ViewChanged="FeedScroll_ViewChanged">
             <Grid Padding="24,12,28,32">
-                <StackPanel MaxWidth="820" HorizontalAlignment="Stretch" Spacing="12">
+                <StackPanel MaxWidth="960" HorizontalAlignment="Stretch" Spacing="12">
                     <Grid ColumnSpacing="12" Margin="2,0,2,2">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="*" />
@@ -28,9 +29,21 @@
                         </Grid.ColumnDefinitions>
                         <TextBlock x:Name="FeedTitle" Text="推荐" Style="{StaticResource SubtitleTextBlockStyle}"
                                    VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
-                        <ComboBox x:Name="CollectionPicker" Grid.Column="1" MinWidth="200" MaxWidth="320"
-                                  Visibility="Collapsed" SelectionChanged="CollectionPicker_SelectionChanged"
-                                  AutomationProperties.Name="选择收藏夹" />
+                        <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                            <ComboBox x:Name="CollectionPicker" MinWidth="200" MaxWidth="320"
+                                      Visibility="Collapsed" SelectionChanged="CollectionPicker_SelectionChanged"
+                                      AutomationProperties.Name="选择收藏夹" />
+                            <Button x:Name="PageRefreshButton"
+                                    Padding="12,5"
+                                    VerticalAlignment="Center"
+                                    ToolTipService.ToolTip="刷新 (F5)"
+                                    AutomationProperties.Name="刷新">
+                                <StackPanel Orientation="Horizontal" Spacing="6">
+                                    <icons:SymbolIcon Symbol="ArrowClockwise" FontSize="14" VerticalAlignment="Center" />
+                                    <TextBlock Text="刷新" FontSize="13" VerticalAlignment="Center" />
+                                </StackPanel>
+                            </Button>
+                        </StackPanel>
                     </Grid>
                     <ProgressRing x:Name="FeedBusy" IsActive="False" Width="28" Height="28"
                                   HorizontalAlignment="Center" Margin="0,32" Visibility="Collapsed" />
@@ -42,14 +55,11 @@
                             </TransitionCollection>
                         </StackPanel.ChildrenTransitions>
                     </StackPanel>
-                    <TextBlock x:Name="EmptyFeed" Text="暂时没有内容，试试顶部刷新或切换热榜" TextWrapping="Wrap"
+                    <TextBlock x:Name="EmptyFeed" Text="暂时没有内容，试试点击刷新或切换热榜" TextWrapping="Wrap"
                                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                                HorizontalAlignment="Center" Margin="0,36" Visibility="Collapsed" />
                     <ProgressRing x:Name="MoreFeedBusy" IsActive="False" Width="22" Height="22"
                                   HorizontalAlignment="Center" Margin="0,8" Visibility="Collapsed" />
-                    <TextBlock x:Name="FeedEndCaption" Text="已加载全部内容" FontSize="12" Margin="0,8,0,12"
-                               Foreground="{ThemeResource TextFillColorTertiaryBrush}"
-                               HorizontalAlignment="Center" Visibility="Collapsed" />
                     <Button x:Name="FeedRetryButton" Content="加载失败，点击重试"
                             Style="{StaticResource FluentSubtleButtonStyle}"
                             HorizontalAlignment="Center" Click="RetryFeed_Click" Visibility="Collapsed" />

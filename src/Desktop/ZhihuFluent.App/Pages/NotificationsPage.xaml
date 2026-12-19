@@ -8,14 +8,31 @@
                   HorizontalContentAlignment="Stretch"
                   ViewChanged="NotificationsScroll_ViewChanged">
         <Grid Padding="36,24,36,40">
-            <StackPanel MaxWidth="820" HorizontalAlignment="Stretch" Spacing="14">
-                <StackPanel Spacing="4" Margin="0,0,0,4">
-                    <TextBlock Text="消息通知" Style="{StaticResource TitleTextBlockStyle}" />
-                    <TextBlock x:Name="SummarySubtitle"
-                               Text="来自知乎的互动、赞同与系统通知"
-                               Style="{StaticResource CaptionTextBlockStyle}"
-                               Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-                </StackPanel>
+            <StackPanel MaxWidth="960" HorizontalAlignment="Stretch" Spacing="14">
+                <Grid ColumnSpacing="12" Margin="0,0,0,4">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <StackPanel Spacing="4">
+                        <TextBlock Text="消息通知" Style="{StaticResource TitleTextBlockStyle}" />
+                        <TextBlock x:Name="SummarySubtitle"
+                                   Text="来自知乎的互动、赞同与系统通知"
+                                   Style="{StaticResource CaptionTextBlockStyle}"
+                                   Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                    </StackPanel>
+                    <Button x:Name="PageRefreshButton"
+                            Grid.Column="1"
+                            Padding="12,5"
+                            VerticalAlignment="Center"
+                            ToolTipService.ToolTip="刷新 (F5)"
+                            AutomationProperties.Name="刷新">
+                        <StackPanel Orientation="Horizontal" Spacing="6">
+                            <icons:SymbolIcon Symbol="ArrowClockwise" FontSize="14" VerticalAlignment="Center" />
+                            <TextBlock Text="刷新" FontSize="13" VerticalAlignment="Center" />
+                        </StackPanel>
+                    </Button>
+                </Grid>
                 <InfoBar x:Name="Notice"
                          IsOpen="False"
                          Visibility="Collapsed"

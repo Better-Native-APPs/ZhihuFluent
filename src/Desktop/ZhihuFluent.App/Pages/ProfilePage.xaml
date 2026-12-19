@@ -7,9 +7,9 @@
                   HorizontalScrollBarVisibility="Disabled"
                   HorizontalContentAlignment="Stretch"
                   ViewChanged="ProfileScroll_ViewChanged">
-        <Grid MaxWidth="860" Padding="36,24,36,40" HorizontalAlignment="Stretch">
+        <Grid MaxWidth="960" Padding="36,24,36,40" HorizontalAlignment="Stretch">
             <StackPanel Spacing="18">
-                <Border Style="{StaticResource FluentCardStyle}" CornerRadius="10" Padding="24,20">
+                <Border Style="{StaticResource FluentCardStyle}" Padding="24,20">
                     <Grid x:Name="ProfileHeader" ColumnSpacing="20" RowSpacing="16">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="Auto" />
@@ -97,13 +97,23 @@
                             </Border>
                         </StackPanel>
                         <StackPanel x:Name="ProfileActions" Grid.Column="2" Spacing="8" VerticalAlignment="Top">
+                            <Button x:Name="PageRefreshButton"
+                                    HorizontalAlignment="Stretch"
+                                    Padding="12,6"
+                                    ToolTipService.ToolTip="刷新 (F5)"
+                                    AutomationProperties.Name="刷新">
+                                <StackPanel Orientation="Horizontal" Spacing="6">
+                                    <icons:SymbolIcon Symbol="ArrowClockwise" FontSize="14" VerticalAlignment="Center" />
+                                    <TextBlock Text="刷新" FontSize="13" VerticalAlignment="Center" />
+                                </StackPanel>
+                            </Button>
                             <Button x:Name="AccountSettingsButton"
                                     HorizontalAlignment="Stretch"
                                     Padding="12,6"
                                     Click="AccountSettings_Click">
                                 <StackPanel Orientation="Horizontal" Spacing="6">
-                                    <icons:SymbolIcon Symbol="Settings" FontSize="15" />
-                                    <TextBlock Text="账号设置" VerticalAlignment="Center" />
+                                    <icons:SymbolIcon Symbol="Settings" FontSize="14" VerticalAlignment="Center" />
+                                    <TextBlock Text="账号设置" FontSize="13" VerticalAlignment="Center" />
                                 </StackPanel>
                             </Button>
                             <Button x:Name="SignOutButton"
@@ -111,8 +121,8 @@
                                     Padding="12,6"
                                     Click="SignOut_Click">
                                 <StackPanel Orientation="Horizontal" Spacing="6">
-                                    <icons:SymbolIcon Symbol="SignOut" FontSize="15" />
-                                    <TextBlock Text="退出登录" VerticalAlignment="Center" />
+                                    <icons:SymbolIcon Symbol="SignOut" FontSize="14" VerticalAlignment="Center" />
+                                    <TextBlock Text="退出登录" FontSize="13" VerticalAlignment="Center" />
                                 </StackPanel>
                             </Button>
                         </StackPanel>

@@ -25,10 +25,12 @@ public sealed record FeedNavigationRequest(string Kind, string? Query = null);
 public sealed partial class FeedPage : Page
 {
     private readonly IZhihuClient _client;
+    private readonly AppSettingsService _settings;
     private readonly LocalBookmarkService _bookmarks;
     private readonly HashSet<string> _feedIds = new(StringComparer.Ordinal);
     private readonly Dictionary<string, ZhihuVoteType> _votes = new(StringComparer.Ordinal);
     private readonly Dictionary<string, (ZhihuFeedItem Item, Button Up, Button Down, Button Bookmark)> _cardActions = new(StringComparer.Ordinal);
+    private readonly List<(TextBlock Title, TextBlock? Excerpt)> _cardTextBlocks = [];
     private FeedNavigationRequest _request = new("recommend");
     private CancellationTokenSource? _feedCancellation;
     private string? _nextUrl;
@@ -40,6 +42,7 @@ public sealed partial class FeedPage : Page
     private bool _collectionsLoading;
     private bool _hasLoadedOnce;
     private bool _pendingReload;
+    private bool _settingsSubscribed;
     private Storyboard? _commentsStoryboard;
     private Control? _commentsPreviousFocus;
 
@@ -50,9 +53,11 @@ public sealed partial class FeedPage : Page
         InitializeComponent();
         NavigationCacheMode = NavigationCacheMode.Required;
         _client = App.Services.GetRequiredService<IZhihuClient>();
+        _settings = App.Services.GetRequiredService<AppSettingsService>();
         _bookmarks = App.Services.GetRequiredService<LocalBookmarkService>();
         CommentsPane.CloseRequested += (_, _) => CloseComments();
         Loaded += OnLoaded;
+        Unloaded += OnUnloaded;
     }
 
     protected override void OnNavigatedTo(NavigationEventArgs args)
@@ -105,11 +110,50 @@ public sealed partial class FeedPage : Page
 
     private async void OnLoaded(object sender, RoutedEventArgs args)
     {
+        if (!_settingsSubscribed)
+        {
+            _settings.Changed += OnSettingsChanged;
+            _settingsSubscribed = true;
+        }
+        ApplyAllFeedCardTypography();
         if (_pendingReload || !_hasLoadedOnce)
         {
             _pendingReload = false;
             await LoadFeedAsync(reset: true);
         }
+    }
+
+    private void OnUnloaded(object sender, RoutedEventArgs args)
+    {
+        if (_settingsSubscribed)
+        {
+            _settings.Changed -= OnSettingsChanged;
+            _settingsSubscribed = false;
+        }
+    }
+
+    private void OnSettingsChanged(object? sender, EventArgs args) => DispatcherQueue.TryEnqueue(ApplyAllFeedCardTypography);
+
+    private void ApplyFeedCardTypography(TextBlock title, TextBlock? excerpt)
+    {
+        var baseSize = _settings.Current.FontSize;
+        var titleSize = Math.Clamp(baseSize + 2, 18, 24);
+        title.FontSize = titleSize;
+        title.LineHeight = Math.Round(titleSize * 1.44);
+        title.FontWeight = FontWeights.Bold;
+        if (excerpt is not null)
+        {
+            var excerptSize = Math.Clamp(Math.Max(15, baseSize - 1), 15, 22);
+            excerpt.FontSize = excerptSize;
+            excerpt.LineHeight = Math.Round(excerptSize * 1.62);
+            excerpt.MaxLines = 4;
+        }
+    }
+
+    private void ApplyAllFeedCardTypography()
+    {
+        foreach (var (title, excerpt) in _cardTextBlocks)
+            ApplyFeedCardTypography(title, excerpt);
     }
 
     private async Task LoadFeedAsync(bool reset)
@@ -124,6 +168,7 @@ public sealed partial class FeedPage : Page
             _feedIds.Clear();
             _votes.Clear();
             _cardActions.Clear();
+            _cardTextBlocks.Clear();
             FeedCards.Children.Clear();
             _nextUrl = null;
             _offset = 0;
@@ -140,7 +185,6 @@ public sealed partial class FeedPage : Page
         _feedLoading = true;
         _feedFailed = false;
         FeedRetryButton.Visibility = Visibility.Collapsed;
-        FeedEndCaption.Visibility = Visibility.Collapsed;
         FeedBusy.IsActive = reset;
         FeedBusy.Visibility = reset ? Visibility.Visible : Visibility.Collapsed;
         MoreFeedBusy.IsActive = !reset;
@@ -209,7 +253,6 @@ public sealed partial class FeedPage : Page
             foreach (var item in items) AddCard(item, token);
             _offset += items.Count;
             _feedIsEnd = isEnd || items.Count == 0;
-            FeedEndCaption.Visibility = _feedIsEnd && _feedIds.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
             EmptyFeed.Visibility = _feedIds.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested) { }
@@ -340,11 +383,22 @@ public sealed partial class FeedPage : Page
             });
         }
 
-        content.Children.Add(new TextBlock
+        var titleBlock = new TextBlock
         {
             Text = item.Title,
             Style = ResourceStyle("FeedTitleTextStyle")
-        });
+        };
+        var titleButton = new Button
+        {
+            Style = ResourceStyle("FluentSubtleButtonStyle"),
+            Padding = new Thickness(0),
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            HorizontalContentAlignment = HorizontalAlignment.Left,
+            Content = titleBlock
+        };
+        AutomationProperties.SetName(titleButton, $"打开 {item.Title}");
+        titleButton.Click += (_, _) => NavigateToItem(item);
+        content.Children.Add(titleButton);
 
         if ((item.Kind is ZhihuContentKind.Answer or ZhihuContentKind.Article) && !string.IsNullOrWhiteSpace(item.Author.Name))
         {
@@ -384,18 +438,24 @@ public sealed partial class FeedPage : Page
             content.Children.Add(authorRow);
         }
 
-        var excerpt = new TextBlock
+        TextBlock? excerptBlock = null;
+        if (!string.IsNullOrWhiteSpace(item.Excerpt) || !string.IsNullOrWhiteSpace(item.ThumbnailUrl))
         {
-            Text = item.Excerpt,
-            Style = ResourceStyle("FeedExcerptTextStyle"),
-            MaxLines = 3
-        };
-        if (!string.IsNullOrWhiteSpace(item.ThumbnailUrl))
+            excerptBlock = new TextBlock
+            {
+                Text = item.Excerpt,
+                Style = ResourceStyle("FeedExcerptTextStyle"),
+                MaxLines = 4
+            };
+        }
+        ApplyFeedCardTypography(titleBlock, excerptBlock);
+        _cardTextBlocks.Add((titleBlock, excerptBlock));
+        if (!string.IsNullOrWhiteSpace(item.ThumbnailUrl) && excerptBlock is not null)
         {
             var preview = new Grid { ColumnSpacing = 16 };
             preview.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             preview.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            preview.Children.Add(excerpt);
+            preview.Children.Add(excerptBlock);
             var thumbnail = new Border
             {
                 Width = 168,
@@ -408,9 +468,9 @@ public sealed partial class FeedPage : Page
             content.Children.Add(preview);
             _ = LoadThumbnailAsync(thumbnail, item.ThumbnailUrl, token);
         }
-        else if (!string.IsNullOrWhiteSpace(item.Excerpt))
+        else if (excerptBlock is not null && !string.IsNullOrWhiteSpace(item.Excerpt))
         {
-            content.Children.Add(excerpt);
+            content.Children.Add(excerptBlock);
         }
 
         if (_request.Kind != "hot" && !string.IsNullOrWhiteSpace(item.ActionText))

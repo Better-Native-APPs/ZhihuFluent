@@ -42,13 +42,32 @@ internal static class ZhihuJson
         value.Text("id"), value.Text("url_token"), First(value.Text("name"), "知乎用户"),
         value.Text("headline"), ImageUrl(First(value.Text("avatar_url"), value.Text("avatar_url_template").Replace("{size}", "l"))),
         value.Number("follower_count"), value.Number("following_count"), value.Number("answer_count"),
-        value.Number("articles_count"), value.Number("voteup_count"));
+        value.Get("articles_count").ValueKind is not (JsonValueKind.Undefined or JsonValueKind.Null)
+            ? value.Number("articles_count")
+            : value.Number("article_count"),
+        value.Number("voteup_count"));
     internal static IReadOnlyList<string> Topics(JsonElement value) =>
         value.Get("topics").Elements().Select(t => First(t.Text("name"), t.ValueKind == JsonValueKind.String ? t.Text() : "")).ToArray();
     internal static ZhihuVoteType Vote(JsonElement value)
     {
         var voting = value.Get("relationship").Text("voting");
         return voting switch { "1" or "up" => ZhihuVoteType.Up, "-1" or "down" => ZhihuVoteType.Down, _ => ZhihuVoteType.Neutral };
+    }
+    internal static string? IpInfo(JsonElement value)
+    {
+        var prop = value.Get("ip_info");
+        var raw = prop.ValueKind == JsonValueKind.Object
+            ? First(prop.Text("text"), prop.Text("ip_info"), prop.Text("location"))
+            : prop.Text();
+        raw = raw.Trim();
+        if (raw.Length == 0)
+            return null;
+        if (raw.StartsWith("IP 属地", StringComparison.OrdinalIgnoreCase))
+            raw = raw["IP 属地".Length..];
+        else if (raw.StartsWith("IP属地", StringComparison.OrdinalIgnoreCase))
+            raw = raw["IP属地".Length..];
+        raw = raw.TrimStart(' ', '：', ':').Trim();
+        return raw.Length == 0 ? null : raw;
     }
 
     internal static ZhihuPagedResult<T> Page<T>(JsonElement root, Func<JsonElement, T> map,
@@ -122,6 +141,8 @@ internal static class ZhihuJson
     internal static ZhihuQuestionDetail Question(JsonElement value, IZhihuDocumentParser parser)
     {
         var detail = value.Text("detail");
+        var relationship = value.Get("relationship");
+        var isFollowing = relationship.Flag("is_following") || value.Flag("is_following");
         return new(
             value.Text("id"),
             First(value.Text("title"), value.Text("name")),
@@ -130,25 +151,33 @@ internal static class ZhihuJson
             value.Number("answer_count"),
             value.Number("follower_count"),
             value.Number("visit_count"),
-            Topics(value));
+            Topics(value),
+            value.Number("comment_count"),
+            isFollowing);
     }
 
     internal static ZhihuAnswerDetail Answer(JsonElement value, IZhihuDocumentParser parser)
     {
         var question = value.Get("question");
         var html = value.Text("content");
+        var relationship = value.Get("relationship");
+        var isThanked = relationship.Flag("is_thanked") || value.Flag("is_thanked");
         return new(value.Text("id"), question.Text("id"), question.Text("title"), question.Number("answer_count"),
             User(value.Get("author")), html, parser.Parse(html), value.Number("voteup_count"), value.Number("comment_count"),
-            value.Time("created_time"), value.Time("updated_time"), Topics(value), Vote(value));
+            value.Time("created_time"), value.Time("updated_time"), Topics(value), Vote(value), IpInfo(value), isThanked);
     }
 
     internal static ZhihuArticleDetail Article(JsonElement value, IZhihuDocumentParser parser)
     {
         var html = value.Text("content");
+        var relationship = value.Get("relationship");
+        var isLiked = value.Flag("is_liked") || value.Flag("liked") || relationship.Flag("is_liked") ||
+                      Vote(value) == ZhihuVoteType.Up || value.Text("voting") is "1" or "up";
         return new(value.Text("id"), value.Text("title"), User(value.Get("author")), html, parser.Parse(html),
             value.Number("voteup_count"), value.Number("comment_count"),
             value.Get("created_time").ValueKind == JsonValueKind.Undefined ? value.Time("created") : value.Time("created_time"),
-            value.Get("updated_time").ValueKind == JsonValueKind.Undefined ? value.Time("updated") : value.Time("updated_time"), Topics(value));
+            value.Get("updated_time").ValueKind == JsonValueKind.Undefined ? value.Time("updated") : value.Time("updated_time"),
+            Topics(value), IpInfo(value), isLiked);
     }
 
     internal static ZhihuComment Comment(JsonElement value, IZhihuDocumentParser parser)

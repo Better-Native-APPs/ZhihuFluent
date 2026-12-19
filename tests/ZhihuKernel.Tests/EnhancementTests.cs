@@ -584,6 +584,161 @@ public sealed class EnhancementTests
         Assert.Equal("普通纯文本，没有标记语法。", Assert.IsType<TextInline>(Assert.Single(plainParagraph.Inlines)).Text);
     }
 
+    [Fact]
+    public async Task GetQuestionAnswersSupportsSortByUpdatedAndParsesAuthorStatsIpInfoAndIsThanked()
+    {
+        const string json = """
+            {
+              "data": [
+                {
+                  "id": "ans-101",
+                  "content": "<p>回答正文</p>",
+                  "voteup_count": 88,
+                  "comment_count": 12,
+                  "created_time": 1700000000,
+                  "updated_time": 1700001000,
+                  "ip_info": "IP 属地北京",
+                  "question": { "id": "q-101", "title": "测试问题标题", "answer_count": 25 },
+                  "author": {
+                    "id": "u-101",
+                    "url_token": "author-token",
+                    "name": "知乎答主",
+                    "headline": "简介",
+                    "follower_count": 1234,
+                    "answer_count": 56,
+                    "articles_count": 19
+                  },
+                  "relationship": { "voting": 1, "is_thanked": true }
+                }
+              ],
+              "paging": { "is_end": true, "totals": 1 }
+            }
+            """;
+        using var session = CreateSession(out var handler, json);
+        var service = new ZhihuContentService(session, new ZhihuHtmlDocumentParser());
+
+        var page = await service.GetQuestionAnswersAsync("q-101", offset: 10, limit: 5, sortBy: "updated");
+
+        var answer = Assert.Single(page.Items);
+        Assert.Equal("ans-101", answer.Id);
+        Assert.Equal("北京", answer.IpInfo);
+        Assert.True(answer.IsThanked);
+        Assert.Equal(ZhihuVoteType.Up, answer.UserVote);
+        Assert.Equal(1234, answer.Author.FollowerCount);
+        Assert.Equal(56, answer.Author.AnswerCount);
+        Assert.Equal(19, answer.Author.ArticlesCount);
+
+        var request = Assert.Single(handler.Requests);
+        Assert.Equal(HttpMethod.Get, request.Method);
+        Assert.Equal("/api/v4/questions/q-101/answers", request.Uri.AbsolutePath);
+        var query = Uri.UnescapeDataString(request.Uri.Query);
+        Assert.Contains("sort_by=updated", query);
+        Assert.Contains("offset=10&limit=5", query);
+        foreach (var field in new[]
+        {
+            "author.follower_count",
+            "author.answer_count",
+            "author.articles_count",
+            "ip_info",
+            "thanks_count",
+            "relationship.is_thanked",
+            "relationship.voting",
+            "relationship.is_nothelp"
+        })
+        {
+            Assert.Contains(field, query);
+        }
+    }
+
+    [Fact]
+    public async Task GetAnswerQuestionAndArticleParseIpInfoCommentCountIsFollowingAndIsLiked()
+    {
+        const string answerJson = """
+            {
+              "id": "ans-202",
+              "content": "<p>单条回答</p>",
+              "voteup_count": 10,
+              "comment_count": 2,
+              "ip_info": "上海",
+              "question": { "id": "q-202", "title": "问题", "answer_count": 5 },
+              "author": { "id": "u-1", "url_token": "u1", "name": "用户1", "articles_count": 7 },
+              "relationship": { "voting": 0, "is_thanked": true }
+            }
+            """;
+        const string questionJson = """
+            {
+              "id": "q-202",
+              "title": "关注的问题",
+              "detail": "<p>详情</p>",
+              "answer_count": 5,
+              "follower_count": 20,
+              "visit_count": 300,
+              "comment_count": 9,
+              "topics": [{ "name": "科学" }],
+              "relationship": { "is_following": true }
+            }
+            """;
+        const string articleJson = """
+            {
+              "id": "art-202",
+              "title": "专栏文章",
+              "content": "<p>文章内容</p>",
+              "voteup_count": 40,
+              "comment_count": 6,
+              "created": 1700000000,
+              "updated": 1700000500,
+              "ip_info": "IP属地：广东",
+              "voting": 1,
+              "author": { "id": "u-2", "url_token": "u2", "name": "作者2", "articles_count": 12 }
+            }
+            """;
+        using var session = CreateSession(out var handler, answerJson, questionJson, articleJson);
+        var service = new ZhihuContentService(session, new ZhihuHtmlDocumentParser());
+
+        var answer = await service.GetAnswerAsync("ans-202");
+        Assert.Equal("上海", answer.IpInfo);
+        Assert.True(answer.IsThanked);
+        Assert.Equal(7, answer.Author.ArticlesCount);
+        var answerQuery = Uri.UnescapeDataString(handler.Requests[0].Uri.Query);
+        Assert.Contains("author.articles_count", answerQuery);
+        Assert.Contains("ip_info", answerQuery);
+        Assert.Contains("relationship.is_thanked", answerQuery);
+
+        var question = await service.GetQuestionAsync("q-202");
+        Assert.Equal(9, question.CommentCount);
+        Assert.True(question.IsFollowing);
+        var questionQuery = Uri.UnescapeDataString(handler.Requests[1].Uri.Query);
+        Assert.Contains("comment_count", questionQuery);
+        Assert.Contains("relationship.is_following", questionQuery);
+
+        var article = await service.GetArticleAsync("art-202");
+        Assert.Equal("广东", article.IpInfo);
+        Assert.True(article.IsLiked);
+        Assert.Equal(12, article.Author.ArticlesCount);
+    }
+
+    [Fact]
+    public async Task ContentServiceInteractionsSendPostAndDeleteToExpectedEndpoints()
+    {
+        using var session = CreateSession(out var handler, "{}", "", "{}", "", "{}", "");
+        var service = new ZhihuContentService(session, new ZhihuHtmlDocumentParser());
+
+        Assert.True(await service.ThankAnswerAsync("ans-9", thank: true));
+        Assert.True(await service.ThankAnswerAsync("ans-9", thank: false));
+        Assert.True(await service.SetFollowQuestionAsync("q-9", follow: true));
+        Assert.True(await service.SetFollowQuestionAsync("q-9", follow: false));
+        Assert.True(await service.VoteGoodQuestionAsync("q-9", good: true));
+        Assert.True(await service.VoteGoodQuestionAsync("q-9", good: false));
+
+        Assert.Equal(6, handler.Requests.Count);
+        Assert.Equal((HttpMethod.Post, "/api/v4/answers/ans-9/thankers"), (handler.Requests[0].Method, handler.Requests[0].Uri.AbsolutePath));
+        Assert.Equal((HttpMethod.Delete, "/api/v4/answers/ans-9/thankers"), (handler.Requests[1].Method, handler.Requests[1].Uri.AbsolutePath));
+        Assert.Equal((HttpMethod.Post, "/api/v4/questions/q-9/followers"), (handler.Requests[2].Method, handler.Requests[2].Uri.AbsolutePath));
+        Assert.Equal((HttpMethod.Delete, "/api/v4/questions/q-9/followers"), (handler.Requests[3].Method, handler.Requests[3].Uri.AbsolutePath));
+        Assert.Equal((HttpMethod.Post, "/api/v4/questions/q-9/good_question"), (handler.Requests[4].Method, handler.Requests[4].Uri.AbsolutePath));
+        Assert.Equal((HttpMethod.Delete, "/api/v4/questions/q-9/good_question"), (handler.Requests[5].Method, handler.Requests[5].Uri.AbsolutePath));
+    }
+
     private static ZhihuHttpSession CreateSession(out TestHttpHandler handler, params string[] responses)
     {
         var cookies = new CookieContainer();

@@ -10,7 +10,7 @@
             <RowDefinition Height="*" />
         </Grid.RowDefinitions>
         <Border x:Name="QuestionNoticeHost" Padding="24,12,24,0" Visibility="Collapsed">
-            <InfoBar x:Name="QuestionNotice" IsOpen="False" Severity="Warning" MaxWidth="820"
+            <InfoBar x:Name="QuestionNotice" IsOpen="False" Severity="Warning" MaxWidth="960"
                      HorizontalAlignment="Center" Closed="QuestionNotice_Closed">
                 <StackPanel x:Name="QuestionRecoveryActions" Orientation="Horizontal" Spacing="8" Visibility="Collapsed">
                     <Button Content="重试" Click="RetryQuestion_Click" />
@@ -21,8 +21,8 @@
         <ScrollViewer x:Name="QuestionScroll" Grid.Row="1" HorizontalScrollBarVisibility="Disabled"
                       HorizontalContentAlignment="Stretch" ViewChanged="QuestionScroll_ViewChanged">
             <Grid Padding="24,16,28,40">
-                <StackPanel MaxWidth="820" HorizontalAlignment="Stretch" Spacing="16">
-                    <Border x:Name="QuestionHeaderCard" Style="{StaticResource FluentCardStyle}" Padding="24,20">
+                <StackPanel MaxWidth="960" HorizontalAlignment="Stretch" Spacing="16">
+                    <Border x:Name="QuestionHeaderCard" Style="{StaticResource FluentCardStyle}" Padding="28,22">
                         <StackPanel Spacing="12">
                             <StackPanel x:Name="TopicPills" Orientation="Horizontal" Spacing="8" Visibility="Collapsed" />
                             <TextBlock x:Name="QuestionTitleText" Text="正在加载问题…" FontSize="24" FontWeight="Bold"
@@ -32,27 +32,67 @@
                             <StackPanel x:Name="QuestionDetailSection" Spacing="8" Visibility="Collapsed">
                                 <Border Height="1" Background="{ThemeResource DividerStrokeColorDefaultBrush}" Margin="0,2" />
                                 <StackPanel x:Name="QuestionDetailHost" Spacing="12" />
-                                <Button x:Name="ToggleDetailButton" Style="{StaticResource FluentSubtleButtonStyle}"
-                                        Foreground="{ThemeResource AccentFillColorDefaultBrush}"
-                                        HorizontalAlignment="Left" Padding="8,4" Click="ToggleDetail_Click"
+                                <Button x:Name="ToggleDetailButton"
+                                        HorizontalAlignment="Left" Padding="12,5" CornerRadius="6" Click="ToggleDetail_Click"
                                         Visibility="Collapsed">
-                                    <StackPanel Orientation="Horizontal" Spacing="4">
+                                    <StackPanel Orientation="Horizontal" Spacing="6">
                                         <TextBlock x:Name="ToggleDetailText" Text="展开问题描述" FontSize="13" VerticalAlignment="Center" />
-                                        <icons:SymbolIcon x:Name="ToggleDetailIcon" Symbol="ChevronDown" FontSize="13" VerticalAlignment="Center" />
+                                        <icons:SymbolIcon x:Name="ToggleDetailIcon" Symbol="ChevronDown" FontSize="12" VerticalAlignment="Center" />
+                                    </StackPanel>
+                                </Button>
+                            </StackPanel>
+                            <StackPanel Orientation="Horizontal" Spacing="8" Margin="0,4,0,0">
+                                <Button x:Name="FollowQuestionButton" Style="{StaticResource ZhihuVoteButtonStyle}"
+                                        Padding="12,6" CornerRadius="6" Click="FollowQuestion_Click">
+                                    <StackPanel Orientation="Horizontal" Spacing="5">
+                                        <icons:SymbolIcon x:Name="FollowQuestionIcon" Symbol="Add" FontSize="13" VerticalAlignment="Center" />
+                                        <TextBlock x:Name="FollowQuestionLabel" Text="关注问题" FontSize="13" VerticalAlignment="Center" />
+                                    </StackPanel>
+                                </Button>
+                                <Button x:Name="GoodQuestionButton" Padding="11,6" CornerRadius="6" Click="GoodQuestion_Click">
+                                    <StackPanel Orientation="Horizontal" Spacing="5">
+                                        <icons:SymbolIcon x:Name="GoodQuestionIcon" Symbol="Sparkle" FontSize="13" VerticalAlignment="Center" />
+                                        <TextBlock x:Name="GoodQuestionLabel" Text="好问题" FontSize="13" VerticalAlignment="Center" />
+                                    </StackPanel>
+                                </Button>
+                                <Button x:Name="QuestionCommentsButton" Padding="11,6" CornerRadius="6" Click="QuestionComments_Click">
+                                    <StackPanel Orientation="Horizontal" Spacing="5">
+                                        <icons:SymbolIcon Symbol="Comment" FontSize="13" VerticalAlignment="Center" />
+                                        <TextBlock x:Name="QuestionCommentsLabel" Text="评论" FontSize="13" VerticalAlignment="Center" />
+                                    </StackPanel>
+                                </Button>
+                                <Button x:Name="QuestionShareButton" Padding="11,6" CornerRadius="6" Click="QuestionShare_Click">
+                                    <StackPanel Orientation="Horizontal" Spacing="5">
+                                        <icons:SymbolIcon Symbol="Share" FontSize="13" VerticalAlignment="Center" />
+                                        <TextBlock Text="分享" FontSize="13" VerticalAlignment="Center" />
                                     </StackPanel>
                                 </Button>
                             </StackPanel>
                         </StackPanel>
                     </Border>
-                    <Grid Padding="2,4,2,0">
+                    <Grid Padding="2,4,2,0" ColumnSpacing="12">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="*" />
                             <ColumnDefinition Width="Auto" />
                         </Grid.ColumnDefinitions>
                         <TextBlock x:Name="AnswersHeaderText" Text="全部回答" Style="{StaticResource BodyStrongTextBlockStyle}"
                                    FontSize="15" VerticalAlignment="Center" />
-                        <TextBlock x:Name="AnswersLoadedText" Grid.Column="1" Style="{StaticResource FeedMetadataTextStyle}"
-                                   VerticalAlignment="Center" />
+                        <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
+                            <SelectorBar x:Name="SortBar" SelectionChanged="SortBar_SelectionChanged" VerticalAlignment="Center">
+                                <SelectorBarItem x:Name="SortDefaultItem" Text="默认排序" Tag="default" IsSelected="True" />
+                                <SelectorBarItem x:Name="SortLatestItem" Text="最新排序" Tag="updated" />
+                            </SelectorBar>
+                            <Button x:Name="PageRefreshButton"
+                                    Padding="12,5"
+                                    VerticalAlignment="Center"
+                                    ToolTipService.ToolTip="刷新 (F5)"
+                                    AutomationProperties.Name="刷新">
+                                <StackPanel Orientation="Horizontal" Spacing="6">
+                                    <icons:SymbolIcon Symbol="ArrowClockwise" FontSize="14" VerticalAlignment="Center" />
+                                    <TextBlock Text="刷新" FontSize="13" VerticalAlignment="Center" />
+                                </StackPanel>
+                            </Button>
+                        </StackPanel>
                     </Grid>
                     <ProgressRing x:Name="InitialBusy" IsActive="False" Width="28" Height="28"
                                   HorizontalAlignment="Center" Margin="0,28" Visibility="Collapsed" />
@@ -69,9 +109,6 @@
                                HorizontalAlignment="Center" Margin="0,32" Visibility="Collapsed" />
                     <ProgressRing x:Name="MoreBusy" IsActive="False" Width="22" Height="22"
                                   HorizontalAlignment="Center" Margin="0,8" Visibility="Collapsed" />
-                    <TextBlock x:Name="AnswersEndCaption" Text="已加载全部回答" FontSize="12" Margin="0,6,0,12"
-                               Foreground="{ThemeResource TextFillColorTertiaryBrush}"
-                               HorizontalAlignment="Center" Visibility="Collapsed" />
                     <Button x:Name="AnswersRetryButton" Content="回答加载失败，点击重试"
                             Style="{StaticResource FluentSubtleButtonStyle}"
                             HorizontalAlignment="Center" Click="RetryAnswers_Click" Visibility="Collapsed" />

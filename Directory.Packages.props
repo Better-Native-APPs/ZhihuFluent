@@ -11,6 +11,7 @@
     <PackageVersion Include="CommunityToolkit.WinUI.Animations" Version="8.3.261208" />
     <PackageVersion Include="CommunityToolkit.WinUI.Controls.Segmented" Version="8.3.261208" />
     <PackageVersion Include="CommunityToolkit.WinUI.Controls.SettingsControls" Version="8.3.261208" />
+    <PackageVersion Include="DevWinUI" Version="11.2.0" />
     <PackageVersion Include="FluentIcons.WinUI" Version="2.2.345" />
     <PackageVersion Include="H.NotifyIcon.WinUI" Version="2.4.1" />
     <PackageVersion Include="WinUIEx" Version="2.9.3" />

@@ -83,7 +83,9 @@ public sealed record ZhihuQuestionDetail(
     int AnswerCount,
     int FollowerCount,
     int VisitCount,
-    IReadOnlyList<string> Topics);
+    IReadOnlyList<string> Topics,
+    int CommentCount = 0,
+    bool IsFollowing = false);
 
 public sealed record ZhihuAnswerDetail(
     string Id,
@@ -98,7 +100,9 @@ public sealed record ZhihuAnswerDetail(
     DateTimeOffset CreatedTime,
     DateTimeOffset UpdatedTime,
     IReadOnlyList<string> Topics,
-    ZhihuVoteType UserVote = ZhihuVoteType.Neutral);
+    ZhihuVoteType UserVote = ZhihuVoteType.Neutral,
+    string? IpInfo = null,
+    bool IsThanked = false);
 
 public sealed record ZhihuArticleDetail(
     string Id,
@@ -110,7 +114,9 @@ public sealed record ZhihuArticleDetail(
     int CommentCount,
     DateTimeOffset CreatedTime,
     DateTimeOffset UpdatedTime,
-    IReadOnlyList<string> Topics);
+    IReadOnlyList<string> Topics,
+    string? IpInfo = null,
+    bool IsLiked = false);
 
 public sealed record ZhihuComment(
     string Id,

@@ -7,6 +7,7 @@
         <ResourceDictionary>
             <ResourceDictionary.MergedDictionaries>
                 <XamlControlsResources xmlns="using:Microsoft.UI.Xaml.Controls" />
+                <ResourceDictionary Source="ms-appx:///DevWinUI/Themes/Generic.xaml" />
                 <ResourceDictionary Source="ms-appx:///CommunityToolkit.WinUI.Controls.SettingsControls/Themes/Generic.xaml" />
                 <ResourceDictionary Source="ms-appx:///CommunityToolkit.WinUI.Controls.Segmented/Themes/Generic.xaml" />
             </ResourceDictionary.MergedDictionaries>
@@ -17,19 +18,23 @@
                     <SolidColorBrush x:Key="ZhihuVotePillHoverBrush" Color="#DCEBFF" />
                     <SolidColorBrush x:Key="ZhihuVotePillActiveBrush" Color="#1772F6" />
                     <SolidColorBrush x:Key="ZhihuVotePillForegroundBrush" Color="#1772F6" />
+                    <SolidColorBrush x:Key="ZhihuHeartPillBrush" Color="#FFF0F2" />
+                    <SolidColorBrush x:Key="ZhihuHeartForegroundBrush" Color="#E53E51" />
                     <SolidColorBrush x:Key="ZhihuCardHoverBrush" Color="#F9FAFC" />
                     <SolidColorBrush x:Key="ZhihuElevatedSurfaceBrush" Color="#FFFFFF" />
-                    <SolidColorBrush x:Key="FloatingDockBrush" Color="#F7FFFFFF" />
+                    <SolidColorBrush x:Key="FloatingDockBrush" Color="#FFFFFF" />
                 </ResourceDictionary>
                 <ResourceDictionary x:Key="Dark">
-                    <SolidColorBrush x:Key="QuietReadingSurfaceBrush" Color="#202020" />
+                    <SolidColorBrush x:Key="QuietReadingSurfaceBrush" Color="#2E2E2E" />
                     <SolidColorBrush x:Key="ZhihuVotePillBrush" Color="#1D3557" />
                     <SolidColorBrush x:Key="ZhihuVotePillHoverBrush" Color="#254570" />
                     <SolidColorBrush x:Key="ZhihuVotePillActiveBrush" Color="#1772F6" />
                     <SolidColorBrush x:Key="ZhihuVotePillForegroundBrush" Color="#75B8FF" />
-                    <SolidColorBrush x:Key="ZhihuCardHoverBrush" Color="#2D2D2D" />
-                    <SolidColorBrush x:Key="ZhihuElevatedSurfaceBrush" Color="#252525" />
-                    <SolidColorBrush x:Key="FloatingDockBrush" Color="#F2262626" />
+                    <SolidColorBrush x:Key="ZhihuHeartPillBrush" Color="#3D1F26" />
+                    <SolidColorBrush x:Key="ZhihuHeartForegroundBrush" Color="#FF7082" />
+                    <SolidColorBrush x:Key="ZhihuCardHoverBrush" Color="#363636" />
+                    <SolidColorBrush x:Key="ZhihuElevatedSurfaceBrush" Color="#2C2C2C" />
+                    <SolidColorBrush x:Key="FloatingDockBrush" Color="#323232" />
                 </ResourceDictionary>
                 <ResourceDictionary x:Key="HighContrast">
                     <SolidColorBrush x:Key="QuietReadingSurfaceBrush" Color="{ThemeResource SystemColorWindowColor}" />
@@ -37,6 +42,8 @@
                     <SolidColorBrush x:Key="ZhihuVotePillHoverBrush" Color="{ThemeResource SystemColorHighlightColor}" />
                     <SolidColorBrush x:Key="ZhihuVotePillActiveBrush" Color="{ThemeResource SystemColorHighlightColor}" />
                     <SolidColorBrush x:Key="ZhihuVotePillForegroundBrush" Color="{ThemeResource SystemColorButtonTextColor}" />
+                    <SolidColorBrush x:Key="ZhihuHeartPillBrush" Color="{ThemeResource SystemColorButtonFaceColor}" />
+                    <SolidColorBrush x:Key="ZhihuHeartForegroundBrush" Color="{ThemeResource SystemColorHighlightColor}" />
                     <SolidColorBrush x:Key="ZhihuCardHoverBrush" Color="{ThemeResource SystemColorWindowColor}" />
                     <SolidColorBrush x:Key="ZhihuElevatedSurfaceBrush" Color="{ThemeResource SystemColorWindowColor}" />
                     <SolidColorBrush x:Key="FloatingDockBrush" Color="{ThemeResource SystemColorWindowColor}" />
@@ -286,14 +293,14 @@
                 <Setter Property="Foreground" Value="{ThemeResource TextFillColorPrimaryBrush}" />
                 <Setter Property="FontSize" Value="18" />
                 <Setter Property="LineHeight" Value="26" />
-                <Setter Property="FontWeight" Value="SemiBold" />
+                <Setter Property="FontWeight" Value="Bold" />
                 <Setter Property="TextWrapping" Value="Wrap" />
             </Style>
             <Style x:Key="FeedExcerptTextStyle" TargetType="TextBlock">
                 <Setter Property="Foreground" Value="{ThemeResource TextFillColorSecondaryBrush}" />
-                <Setter Property="FontSize" Value="14" />
-                <Setter Property="LineHeight" Value="23" />
-                <Setter Property="MaxLines" Value="3" />
+                <Setter Property="FontSize" Value="15" />
+                <Setter Property="LineHeight" Value="25" />
+                <Setter Property="MaxLines" Value="4" />
                 <Setter Property="TextTrimming" Value="CharacterEllipsis" />
                 <Setter Property="TextWrapping" Value="Wrap" />
             </Style>

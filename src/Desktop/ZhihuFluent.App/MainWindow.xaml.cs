@@ -1,3 +1,4 @@
+using DevWinUI;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.UI.Input;
 using Microsoft.UI.Windowing;
@@ -15,6 +16,8 @@ using ZhihuFluent.App.Rendering;
 using ZhihuFluent.App.Services;
 using ZhihuKernel.Abstractions.Models;
 using ZhihuKernel.Abstractions.Services;
+using FluentIconVariant = FluentIcons.Common.IconVariant;
+using FluentSymbolIcon = FluentIcons.WinUI.SymbolIcon;
 
 namespace ZhihuFluent.App;
 
@@ -37,6 +40,7 @@ public sealed partial class MainWindow : Window
     private TextBlock? _flyoutAnswerCount;
     private TextBlock? _flyoutFollowingCount;
     private TextBlock? _flyoutFollowerCount;
+    private Button? _activePageRefreshButton;
     private bool _ready;
     private bool _closed;
     private bool _suppressNavSelection;
@@ -49,7 +53,6 @@ public sealed partial class MainWindow : Window
         _settings = App.Services.GetRequiredService<AppSettingsService>();
         _auth = App.Services.GetRequiredService<IZhihuAuthService>();
         _notifications = App.Services.GetRequiredService<WindowsNotificationService>();
-        SystemBackdrop = new MicaBackdrop();
         ExtendsContentIntoTitleBar = true;
         SetTitleBar(AppTitleBar);
         this.CenterOnScreen(1440, 920);
@@ -68,6 +71,7 @@ public sealed partial class MainWindow : Window
         ApplyAccountDisplay(_auth.CurrentUser);
         _ready = true;
         NavView.SelectedItem = NavView.MenuItems[0];
+        UpdateNavIconVariants();
     }
 
     private async void OnRootLoaded(object sender, RoutedEventArgs args)
@@ -102,6 +106,11 @@ public sealed partial class MainWindow : Window
         _settings.Changed -= OnSettingsChanged;
         _auth.AuthStateChanged -= OnAuthStateChanged;
         _notifications.Updated -= OnNotificationsUpdated;
+        if (_activePageRefreshButton is not null)
+        {
+            _activePageRefreshButton.Click -= PageRefreshButton_Click;
+            _activePageRefreshButton = null;
+        }
         AppWindow.Changed -= OnAppWindowChanged;
         AppTitleBar.LayoutUpdated -= OnTitleBarLayoutUpdated;
         if (_titleBarRoot is not null) _titleBarRoot.Changed -= OnTitleBarRootChanged;
@@ -256,8 +265,7 @@ public sealed partial class MainWindow : Window
 
     private void OnNotificationsUpdated(object? sender, EventArgs args)
     {
-        UnreadBadge.Value = _notifications.UnreadCount;
-        UnreadBadge.Visibility = _notifications.UnreadCount > 0 ? Visibility.Visible : Visibility.Collapsed;
+        StoreNavigationViewItemAttach.SetShowNotificationDot(NavNotifications, _notifications.UnreadCount > 0);
     }
 
     private void OnSettingsChanged(object? sender, EventArgs args) => DispatcherQueue.TryEnqueue(ApplyTheme);
@@ -317,10 +325,27 @@ public sealed partial class MainWindow : Window
 
     private void SetSelectedNavItemSilently(NavigationViewItem? item)
     {
-        if (ReferenceEquals(NavView.SelectedItem, item)) return;
+        if (ReferenceEquals(NavView.SelectedItem, item))
+        {
+            UpdateNavIconVariants();
+            return;
+        }
         _suppressNavSelection = true;
         try { NavView.SelectedItem = item; }
         finally { _suppressNavSelection = false; }
+        UpdateNavIconVariants();
+    }
+
+    private void UpdateNavIconVariants()
+    {
+        foreach (var navItem in NavView.MenuItems.OfType<NavigationViewItem>()
+            .Concat(NavView.FooterMenuItems.OfType<NavigationViewItem>()))
+        {
+            if (navItem.Icon is FluentSymbolIcon icon)
+                icon.IconVariant = ReferenceEquals(navItem, NavView.SelectedItem)
+                    ? FluentIconVariant.Filled
+                    : FluentIconVariant.Regular;
+        }
     }
 
     private void NavigateToRootTag(string tag)
@@ -334,6 +359,7 @@ public sealed partial class MainWindow : Window
 
     private void NavView_SelectionChanged(NavigationView sender, NavigationViewSelectionChangedEventArgs args)
     {
+        UpdateNavIconVariants();
         if (!_ready || _suppressNavSelection || args.SelectedItemContainer?.Tag is not string tag) return;
         NavigateToRootTag(tag);
     }
@@ -388,6 +414,7 @@ public sealed partial class MainWindow : Window
     private void ContentFrame_Navigated(object sender, NavigationEventArgs args)
     {
         UpdateBackButton();
+        AttachPageRefreshButton(args.Content);
         switch (args.Content)
         {
             case SettingsPage:
@@ -421,7 +448,22 @@ public sealed partial class MainWindow : Window
         return true;
     }
 
-    private async void RefreshButton_Click(object sender, RoutedEventArgs args) => await RefreshCurrentPageAsync();
+    private void AttachPageRefreshButton(object? content)
+    {
+        if (_activePageRefreshButton is not null)
+        {
+            _activePageRefreshButton.Click -= PageRefreshButton_Click;
+            _activePageRefreshButton = null;
+        }
+        if (content is FrameworkElement page && page.FindName("PageRefreshButton") is Button button)
+        {
+            _activePageRefreshButton = button;
+            button.Click += PageRefreshButton_Click;
+            button.IsEnabled = !_refreshing;
+        }
+    }
+
+    private async void PageRefreshButton_Click(object sender, RoutedEventArgs args) => await RefreshCurrentPageAsync();
 
     private async Task RefreshCurrentPageAsync()
     {
@@ -436,8 +478,9 @@ public sealed partial class MainWindow : Window
             _ => null
         };
         if (refreshTask is null) return;
+        var refreshButton = _activePageRefreshButton;
         _refreshing = true;
-        RefreshButton.IsEnabled = false;
+        if (refreshButton is not null) refreshButton.IsEnabled = false;
         try
         {
             await refreshTask;
@@ -449,7 +492,11 @@ public sealed partial class MainWindow : Window
         finally
         {
             _refreshing = false;
-            if (!_closed) RefreshButton.IsEnabled = true;
+            if (!_closed)
+            {
+                if (refreshButton is not null) refreshButton.IsEnabled = true;
+                if (_activePageRefreshButton is not null) _activePageRefreshButton.IsEnabled = true;
+            }
         }
     }
 
@@ -505,7 +552,7 @@ public sealed partial class MainWindow : Window
         if (TitleBarLeftInset.Width.Value != leftInset) TitleBarLeftInset.Width = new GridLength(leftInset);
         if (TitleBarRightInset.Width.Value != rightInset) TitleBarRightInset.Width = new GridLength(rightInset);
         var regions = new List<RectInt32>();
-        foreach (FrameworkElement element in new FrameworkElement[] { TitleBackButton, SearchBox, RefreshButton, AccountButton })
+        foreach (FrameworkElement element in new FrameworkElement[] { TitleBackButton, SearchBox, AccountButton })
         {
             if (element.Visibility != Visibility.Visible || element.ActualWidth <= 0 || element.ActualHeight <= 0) continue;
             var point = element.TransformToVisual(AppRoot).TransformPoint(new Windows.Foundation.Point());

@@ -7,21 +7,33 @@ namespace ZhihuKernel.Core.Services;
 
 public sealed class ZhihuContentService(ZhihuHttpSession session, IZhihuDocumentParser parser) : IZhihuContentService
 {
-    private const string AnswerInclude = "content,voteup_count,comment_count,created_time,updated_time,author,question,relationship.voting,question.answer_count,question.follower_count";
+    private const string AnswerInclude =
+        "content,voteup_count,comment_count,thanks_count,created_time,updated_time,ip_info," +
+        "author,author.follower_count,author.answer_count,author.articles_count," +
+        "question,question.answer_count,question.follower_count," +
+        "relationship.voting,relationship.is_thanked,relationship.is_nothelp";
 
     public async Task<ZhihuQuestionDetail> GetQuestionAsync(string questionId, CancellationToken cancellationToken = default) =>
         ZhihuJson.Question(await session.GetJsonAsync(
-            $"/api/v4/questions/{Uri.EscapeDataString(questionId)}?include=detail,answer_count,follower_count,visit_count,topics",
+            $"/api/v4/questions/{Uri.EscapeDataString(questionId)}?include=detail,answer_count,follower_count,visit_count,topics,comment_count,relationship.is_following",
             cancellationToken).ConfigureAwait(false), parser);
 
     public async Task<ZhihuAnswerDetail> GetAnswerAsync(string answerId, CancellationToken cancellationToken = default) =>
         ZhihuJson.Answer(await session.GetJsonAsync($"/api/v4/answers/{Uri.EscapeDataString(answerId)}?include={AnswerInclude}",
             cancellationToken).ConfigureAwait(false), parser);
 
-    public async Task<ZhihuPagedResult<ZhihuAnswerDetail>> GetQuestionAnswersAsync(string questionId, int offset = 0, int limit = 10, CancellationToken cancellationToken = default) =>
-        ZhihuJson.Page(await session.GetJsonAsync(
-            $"/api/v4/questions/{Uri.EscapeDataString(questionId)}/answers?include={AnswerInclude}&offset={offset}&limit={limit}&sort_by=default",
+    public async Task<ZhihuPagedResult<ZhihuAnswerDetail>> GetQuestionAnswersAsync(
+        string questionId,
+        int offset = 0,
+        int limit = 10,
+        string sortBy = "default",
+        CancellationToken cancellationToken = default)
+    {
+        var sort = Uri.EscapeDataString(string.IsNullOrWhiteSpace(sortBy) ? "default" : sortBy);
+        return ZhihuJson.Page(await session.GetJsonAsync(
+            $"/api/v4/questions/{Uri.EscapeDataString(questionId)}/answers?include={AnswerInclude}&offset={offset}&limit={limit}&sort_by={sort}",
             cancellationToken).ConfigureAwait(false), e => ZhihuJson.Answer(e, parser));
+    }
 
     public async Task<ZhihuArticleDetail> GetArticleAsync(string articleId, CancellationToken cancellationToken = default)
     {
@@ -64,6 +76,36 @@ public sealed class ZhihuContentService(ZhihuHttpSession session, IZhihuDocument
     {
         var url = $"/api/v4/members/{Uri.EscapeDataString(urlToken)}/followers";
         if (follow)
+            await session.PostJsonAsync(url, new { }, cancellationToken).ConfigureAwait(false);
+        else
+            await session.DeleteAsync(url, cancellationToken).ConfigureAwait(false);
+        return true;
+    }
+
+    public async Task<bool> ThankAnswerAsync(string answerId, bool thank, CancellationToken cancellationToken = default)
+    {
+        var url = $"/api/v4/answers/{Uri.EscapeDataString(answerId)}/thankers";
+        if (thank)
+            await session.PostJsonAsync(url, new { }, cancellationToken).ConfigureAwait(false);
+        else
+            await session.DeleteAsync(url, cancellationToken).ConfigureAwait(false);
+        return true;
+    }
+
+    public async Task<bool> SetFollowQuestionAsync(string questionId, bool follow, CancellationToken cancellationToken = default)
+    {
+        var url = $"/api/v4/questions/{Uri.EscapeDataString(questionId)}/followers";
+        if (follow)
+            await session.PostJsonAsync(url, new { }, cancellationToken).ConfigureAwait(false);
+        else
+            await session.DeleteAsync(url, cancellationToken).ConfigureAwait(false);
+        return true;
+    }
+
+    public async Task<bool> VoteGoodQuestionAsync(string questionId, bool good, CancellationToken cancellationToken = default)
+    {
+        var url = $"/api/v4/questions/{Uri.EscapeDataString(questionId)}/good_question";
+        if (good)
             await session.PostJsonAsync(url, new { }, cancellationToken).ConfigureAwait(false);
         else
             await session.DeleteAsync(url, cancellationToken).ConfigureAwait(false);
