@@ -8,6 +8,7 @@
   <a href="https://github.com/Better-Native-APPs/ZhihuFluent/releases"><img src="https://img.shields.io/github/v/release/Better-Native-APPs/ZhihuFluent" alt="Release" /></a>
   <a href="https://github.com/Better-Native-APPs/ZhihuFluent/releases"><img src="https://img.shields.io/github/release-date/Better-Native-APPs/ZhihuFluent" alt="Release Date" /></a>
   <a href="https://github.com/Better-Native-APPs/ZhihuFluent/releases"><img src="https://img.shields.io/github/downloads/Better-Native-APPs/ZhihuFluent/total" alt="Downloads" /></a>
+  <a href="https://github.com/Better-Native-APPs/ZhihuFluent/actions/workflows/release.yml"><img src="https://img.shields.io/github/actions/workflow/status/Better-Native-APPs/ZhihuFluent/release.yml?branch=main" alt="CI Status" /></a>
   <a href="LICENSE"><img src="https://img.shields.io/github/license/Better-Native-APPs/ZhihuFluent" alt="License" /></a>
   <a href="#安装"><img src="https://img.shields.io/badge/platform-Windows%2010%2F11%20x64-blue" alt="Platform" /></a>
   <a href="https://github.com/Better-Native-APPs/ZhihuFluent/stargazers"><img src="https://img.shields.io/github/stars/Better-Native-APPs/ZhihuFluent" alt="Stars" /></a>
@@ -68,13 +69,14 @@
 
 支持 **Windows 10（Build 19041 及以上）** 和 **Windows 11（x64）**。
 
-1. 前往 [ZhihuFluent Releases](https://github.com/Better-Native-APPs/ZhihuFluent/releases) 下载对应版本的 `ZhihuFluent_<version>_x64.msix` 安装包及发布者公钥证书（如有）。
-2. 如安装包使用自签名证书，先将公钥证书导入本机受信任存储区（如 `LocalMachine\TrustedPeople`）。
-3. 双击 `.msix` 文件完成安装，或在 PowerShell 中执行：
+1. 从 [ZhihuFluent Releases](https://github.com/Better-Native-APPs/ZhihuFluent/releases) 下载 `ZhihuFluent-<version>.zip` 并完整解压到普通本地文件夹。
+2. 双击解压目录中的 **`安装 ZhihuFluent.cmd`**（不要右键「以管理员身份运行」）。
+3. 首次安装会弹出一次 UAC 确认，仅将 **Better Native APPs** 统一发行商公钥证书（`BetterNativeAPPs.cer`）导入 `LocalMachine\TrustedPeople`（不导入 `Root`），随后以普通用户身份部署离线 Windows App Runtime 框架与应用。
 
-```powershell
-Add-AppxPackage -Path .\ZhihuFluent_<version>_x64.msix
-```
+### Windows 原生自动更新
+
+- **Windows 11**：正式版安装包内嵌 `Update.appinstaller`（`uap13:AutoUpdate`），由系统在启动时及后台自动检查更新、验证签名并同步拉取框架依赖与应用更新。已信任 `Better Native APPs` 发行商证书的 Windows 11 用户，也可直接下载 Release 中的 `Update.appinstaller` 双击在线安装。
+- **Windows 10 / 离线安装**：下载新版 `ZhihuFluent-<version>.zip` 解压后重新双击 `安装 ZhihuFluent.cmd` 即可。
 
 安装后可通过开始菜单启动，也可在终端通过应用执行别名 `zhihufluent.exe` 或协议链接 `zhihufluent://` 唤起。
 
@@ -84,7 +86,7 @@ Add-AppxPackage -Path .\ZhihuFluent_<version>_x64.msix
 - Windows 10 / 11（x64）
 - 支持 .NET 11 的 Visual Studio 或 Build Tools（含 MSBuild 与桌面开发组件）
 - Windows SDK x64 工具（包含 `makeappx.exe` 与 `signtool.exe`，打包 MSIX 时需要）
-- `.NET SDK` 版本以 [`global.json`](global.json) 为准（基线 `11.0.100`，`latestMinor` 向前滚动）
+- `.NET SDK` 版本以 [`global.json`](global.json) 为准（基线 `11.0.101`，`latestPatch` 向前滚动）
 
 解决方案为 [`ZhihuFluent.sln`](ZhihuFluent.sln)，核心库 [`src/Libs/ZhihuKernel`](src/Libs/ZhihuKernel) 作为源码项目直接引用，无需额外子模块。
 

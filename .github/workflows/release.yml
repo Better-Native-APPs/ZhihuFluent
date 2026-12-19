@@ -1,0 +1,151 @@
+name: Build & Release
+
+# PR / main push -> compile, run unit tests & verify unsigned x64 MSIX packaging.
+# main push with fourth version part > 0 -> signed pre-release v<version>-pre.
+# tag v<version> (fourth version part == 0) -> signed full release + Update.appinstaller + offline delivery ZIP.
+on:
+  push:
+    branches: [main]
+    tags: ['v*', '!v*-pre', '!v*-pre.*']
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  actions: read
+
+concurrency:
+  group: release-${{ github.event_name == 'pull_request' && github.ref || 'publish' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  DOTNET_CLI_TELEMETRY_OPTOUT: '1'
+  DOTNET_SKIP_FIRST_TIME_EXPERIENCE: '1'
+  DOTNET_NOLOGO: '1'
+  NUGET_PACKAGES: ${{ github.workspace }}\.nuget-clean
+
+jobs:
+  changes:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      code: ${{ steps.filter.outputs.code }}
+    steps:
+      - uses: actions/checkout@v7
+        if: github.event_name != 'pull_request'
+      - id: filter
+        uses: dorny/paths-filter@v4
+        with:
+          predicate-quantifier: every
+          filters: |
+            code:
+              - '**'
+              - '!**/*.md'
+              - '!LICENSE'
+
+  build:
+    name: build
+    needs: changes
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      startsWith(github.ref, 'refs/tags/') ||
+      needs.changes.outputs.code == 'true'
+    runs-on: windows-2025
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Resolve release info
+        id: info
+        run: ./scripts/ci/Get-ReleaseInfo.ps1
+
+      - name: Setup .NET (global.json)
+        uses: actions/setup-dotnet@v6
+        with:
+          global-json-file: global.json
+
+      - name: Restore NuGet package cache
+        uses: actions/cache@v6
+        with:
+          path: .nuget-clean
+          key: nuget-${{ runner.os }}-${{ hashFiles('global.json', 'NuGet.Config', 'Directory.Packages.props', 'Directory.Build.props', 'src/**/*.csproj', 'tests/**/*.csproj') }}
+          restore-keys: |
+            nuget-${{ runner.os }}-
+
+      - name: Run unit tests (ZhihuKernel.Tests)
+        run: dotnet test tests/ZhihuKernel.Tests/ZhihuKernel.Tests.csproj -c Release --nologo --verbosity normal
+
+      - name: Import release signing certificate
+        id: cert
+        if: steps.info.outputs.publish == 'true'
+        env:
+          SIGNING_PFX_BASE64: ${{ secrets.SIGNING_PFX_BASE64 }}
+          SIGNING_PFX_PASSWORD: ${{ secrets.SIGNING_PFX_PASSWORD }}
+          SIGNING_CERT_THUMBPRINT: ${{ secrets.SIGNING_CERT_THUMBPRINT }}
+        run: ./scripts/ci/Import-SigningCertificate.ps1
+
+      - name: Build unsigned MSIX (verification build)
+        if: steps.info.outputs.publish != 'true'
+        run: >-
+          ./scripts/Build-Msix.ps1
+          -Configuration Release
+          -Unsigned
+          -Tag '${{ steps.info.outputs.tag }}'
+          -Repository '${{ github.repository }}'
+
+      - name: Build signed MSIX, AppInstaller & offline delivery ZIP
+        id: package
+        if: steps.info.outputs.publish == 'true'
+        run: |
+          ./scripts/Build-Msix.ps1 `
+            -Configuration Release `
+            -CertificateThumbprint '${{ steps.cert.outputs.thumbprint }}' `
+            -Tag '${{ steps.info.outputs.tag }}' `
+            -Repository '${{ github.repository }}' `
+            -PackageDelivery
+          $ver = '${{ steps.info.outputs.version }}'
+          $out = (Resolve-Path 'artifacts/msix/x64').ProviderPath
+          $zip = Join-Path $out "ZhihuFluent-$ver.zip"
+          $msix = Join-Path $out "ZhihuFluent_${ver}_x64.msix"
+          $cer = Join-Path $out 'BetterNativeAPPs.cer'
+          $appInstaller = Join-Path $out 'Update.appinstaller'
+          $dep = Join-Path $out 'Microsoft.WindowsAppRuntime.2-x64.msix'
+          $meta = Join-Path $out "ZhihuFluent-$ver/release-artifacts.json"
+          $metaSha = (Get-FileHash -LiteralPath $meta -Algorithm SHA256).Hash.ToLowerInvariant()
+          "zip=$zip" >> $env:GITHUB_OUTPUT
+          "msix=$msix" >> $env:GITHUB_OUTPUT
+          "cer=$cer" >> $env:GITHUB_OUTPUT
+          "appinstaller=$appInstaller" >> $env:GITHUB_OUTPUT
+          "dep=$dep" >> $env:GITHUB_OUTPUT
+          "manifest_sha256=$metaSha" >> $env:GITHUB_OUTPUT
+
+      - name: Upload delivery ZIP artifact
+        if: steps.info.outputs.publish == 'true'
+        uses: actions/upload-artifact@v7
+        with:
+          name: ZhihuFluent-${{ steps.info.outputs.version }}-${{ steps.info.outputs.tag }}
+          path: ${{ steps.package.outputs.zip }}
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Publish GitHub Release
+        if: steps.info.outputs.publish == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          ./scripts/ci/Publish-GitHubRelease.ps1 `
+            -Tag '${{ steps.info.outputs.tag }}' `
+            -Title '${{ steps.info.outputs.title }}' `
+            -Version '${{ steps.info.outputs.version }}' `
+            -Assets @('${{ steps.package.outputs.zip }}', '${{ steps.package.outputs.cer }}', '${{ steps.package.outputs.msix }}', '${{ steps.package.outputs.appinstaller }}', '${{ steps.package.outputs.dep }}') `
+            -ManifestSha256 '${{ steps.package.outputs.manifest_sha256 }}' `
+            -Prerelease:('${{ steps.info.outputs.prerelease }}' -eq 'true')

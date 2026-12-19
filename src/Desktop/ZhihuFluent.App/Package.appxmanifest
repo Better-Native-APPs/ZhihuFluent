@@ -5,22 +5,26 @@
   xmlns:mp="http://schemas.microsoft.com/appx/2014/phone/manifest"
   xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10"
   xmlns:uap5="http://schemas.microsoft.com/appx/manifest/uap/windows10/5"
+  xmlns:uap13="http://schemas.microsoft.com/appx/manifest/uap/windows10/13"
   xmlns:rescap="http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities"
   xmlns:desktop="http://schemas.microsoft.com/appx/manifest/desktop/windows10"
   xmlns:com="http://schemas.microsoft.com/appx/manifest/com/windows10"
-  IgnorableNamespaces="uap uap5 rescap desktop com">
+  IgnorableNamespaces="uap uap5 uap13 rescap desktop com">
 
   <Identity
     Name="ZhihuFluent"
-    Publisher="CN=ZhihuFluent"
+    Publisher="CN=Better Native APPs"
     Version="1.2612.1.0" />
 
   <mp:PhoneIdentity PhoneProductId="9a64c2b1-7d8e-4e53-91bc-3f408c19e2a4" PhonePublisherId="00000000-0000-0000-0000-000000000000" />
 
   <Properties>
     <DisplayName>ZhihuFluent</DisplayName>
-    <PublisherDisplayName>ZhihuFluent</PublisherDisplayName>
+    <PublisherDisplayName>Better Native APPs</PublisherDisplayName>
     <Logo>Assets\Logo\StoreLogo.png</Logo>
+    <uap13:AutoUpdate>
+      <uap13:AppInstaller File="Update.appinstaller" />
+    </uap13:AutoUpdate>
   </Properties>
 
   <Dependencies>
