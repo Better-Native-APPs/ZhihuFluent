@@ -26,11 +26,28 @@
                         <ComboBoxItem Content="深色" />
                     </ComboBox>
                 </toolkit:SettingsCard>
-                <toolkit:SettingsExpander Header="正文排版" Description="调整阅读字号、行高与配图加载方式" IsExpanded="True">
+                <toolkit:SettingsExpander Header="正文排版" Description="调整阅读字体、字号、行高与配图加载方式" IsExpanded="True">
                     <toolkit:SettingsExpander.HeaderIcon>
                         <icons:SymbolIcon Symbol="TextFont" />
                     </toolkit:SettingsExpander.HeaderIcon>
                     <toolkit:SettingsExpander.Items>
+                        <toolkit:SettingsCard Header="阅读字体" Description="支持切换本机已安装的任意中英文字体，立即生效">
+                            <ComboBox x:Name="FontFamilyCombo" Width="240" IsEditable="False"
+                                      SelectionChanged="SettingsControl_Changed" />
+                        </toolkit:SettingsCard>
+                        <toolkit:SettingsCard Header="排版预览" ContentAlignment="Vertical">
+                            <Border Background="{ThemeResource LayerFillColorDefaultBrush}"
+                                    BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                                    BorderThickness="1"
+                                    CornerRadius="6"
+                                    Padding="14,10"
+                                    HorizontalAlignment="Stretch">
+                                <TextBlock x:Name="TypographyPreviewText"
+                                           Text="知乎Fluent · 阅读字体实时预览 — Good typography makes long-form reading effortless."
+                                           TextWrapping="Wrap"
+                                           Foreground="{ThemeResource TextFillColorPrimaryBrush}" />
+                            </Border>
+                        </toolkit:SettingsCard>
                         <toolkit:SettingsCard Header="字号">
                             <NumberBox x:Name="FontSizeBox" Minimum="12" Maximum="32" SmallChange="1"
                                        SpinButtonPlacementMode="Inline" Width="150" ValueChanged="NumberBox_Changed" />
@@ -42,9 +59,6 @@
                         <toolkit:SettingsCard Header="版心宽度" Description="窗口较小时自动适应可用空间">
                             <NumberBox x:Name="ReadingWidthBox" Minimum="480" Maximum="1100" SmallChange="20"
                                        SpinButtonPlacementMode="Inline" Width="150" ValueChanged="NumberBox_Changed" />
-                        </toolkit:SettingsCard>
-                        <toolkit:SettingsCard Header="使用衬线字体" Description="正文使用宋体，界面保持系统字体">
-                            <ToggleSwitch x:Name="SerifSwitch" MinWidth="0" OnContent="" OffContent="" Toggled="SettingsControl_Changed" />
                         </toolkit:SettingsCard>
                         <toolkit:SettingsCard Header="配图默认折叠省流" Description="开启后需点击配图占位卡片才加载图片">
                             <ToggleSwitch x:Name="CollapseImagesSwitch" MinWidth="0" OnContent="" OffContent="" Toggled="SettingsControl_Changed" />

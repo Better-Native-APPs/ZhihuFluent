@@ -85,6 +85,9 @@ public sealed partial class ReaderPage : Page
     private bool _isGoodQuestion;
     private bool _suppressSortSelection;
     private bool _dockAuthorVisible;
+    private bool _inlineCommentsCollapsed;
+    private bool _inlineCommentsShowingQuestion;
+    private (ZhihuContentKind Kind, string Id)? _inlineCommentsLoadedTarget;
     private LayoutTier _layoutTier = LayoutTier.Narrow;
     private bool _loaded;
     private bool _pendingLoad;
@@ -93,11 +96,14 @@ public sealed partial class ReaderPage : Page
     private Storyboard? _dockAuthorStoryboard;
     private Control? _commentsPreviousFocus;
     private Microsoft.UI.Dispatching.DispatcherQueueTimer? _authorHoverTimer;
+    private Microsoft.UI.Dispatching.DispatcherQueueTimer? _inlineCommentsSyncTimer;
+    private ReaderContent? _pendingInlineCommentsContent;
     private FrameworkElement? _authorHoverAnchor;
     private StreamCardEntry? _authorHoverEntry;
     private Flyout? _openAuthorFlyout;
 
     private bool HasQuestionContext => !string.IsNullOrWhiteSpace(_questionId) && _request.Kind != ZhihuContentKind.Article;
+    private bool CanUseInlineCommentsSidebar => ActualWidth >= 1120;
 
     public ReaderPage()
     {
@@ -108,6 +114,7 @@ public sealed partial class ReaderPage : Page
         _history = App.Services.GetRequiredService<LocalHistoryService>();
         _renderer = App.Services.GetRequiredService<NativeZhihuDocumentRenderer>();
         CommentsPane.CloseRequested += (_, _) => CloseComments();
+        InlineCommentsPane.CloseRequested += (_, _) => CollapseInlineCommentsSidebar();
         Loaded += OnLoaded;
         Unloaded += OnUnloaded;
     }
@@ -131,6 +138,8 @@ public sealed partial class ReaderPage : Page
     {
         base.OnNavigatedFrom(args);
         CancelAuthorHover();
+        CancelInlineCommentsSync();
+        InlineCommentsPane.Cancel();
         CloseComments();
     }
 
@@ -152,6 +161,8 @@ public sealed partial class ReaderPage : Page
         _settings.Changed += OnSettingsChanged;
         if (!FloatingDockShadow.Receivers.Contains(ReaderScroll))
             FloatingDockShadow.Receivers.Add(ReaderScroll);
+        if (!InlineCommentsShadow.Receivers.Contains(ReaderScroll))
+            InlineCommentsShadow.Receivers.Add(ReaderScroll);
         if (!CommentsSheetShadow.Receivers.Contains(CommentsScrim))
             CommentsSheetShadow.Receivers.Add(CommentsScrim);
         UpdateResponsiveLayout();
@@ -167,6 +178,8 @@ public sealed partial class ReaderPage : Page
         _loaded = false;
         _settings.Changed -= OnSettingsChanged;
         CancelAuthorHover();
+        CancelInlineCommentsSync();
+        InlineCommentsPane.Cancel();
         CancelPending();
         CloseComments();
     }
@@ -195,6 +208,7 @@ public sealed partial class ReaderPage : Page
         var token = _loadCancellation.Token;
 
         CloseComments();
+        ResetInlineComments();
         HideNotice();
         ResetDockAuthorImmediate();
         _activeEntry = null;
@@ -369,6 +383,7 @@ public sealed partial class ReaderPage : Page
         var token = _loadCancellation.Token;
 
         CloseComments();
+        ResetInlineComments();
         ResetDockAuthorImmediate();
         _streamEntries.Clear();
         _renderedAnswerIds.Clear();
@@ -711,8 +726,13 @@ public sealed partial class ReaderPage : Page
         if (ReferenceEquals(_activeEntry, entry)) return;
         var hadPrevious = _activeEntry is not null;
         _activeEntry = entry;
+        _inlineCommentsShowingQuestion = false;
         SyncDockAuthorContent();
         UpdateSideAuthorCard(entry, animate: hadPrevious && _layoutTier == LayoutTier.WideThreeCol);
+        if (entry is null)
+            ResetInlineComments();
+        else if (CanUseInlineCommentsSidebar && !_inlineCommentsCollapsed)
+            ScheduleInlineCommentsSync(entry.Content, immediate: immediateCommentsSync);
         UpdateDockState();
     }
 
@@ -913,6 +933,11 @@ public sealed partial class ReaderPage : Page
 
         // Left pinned sidebar only appears when there is genuine zero-overlap space on the left
         var showLeftSidebar = hasQuestion && freeSide >= 336;
+        // Far-right pinned normal comments sidebar on wide screens (>= 1120px) — independent overlay, NEVER shifts center
+        var canShowInlineComments = width >= 1120;
+        var hasInlineCommentsContent = _activeEntry is not null || (_inlineCommentsShowingQuestion && !string.IsNullOrWhiteSpace(_questionId));
+        var showInlineComments = canShowInlineComments && !_inlineCommentsCollapsed && hasInlineCommentsContent;
+        var inlineCommentsWidth = freeSide >= 380 ? 352.0 : freeSide >= 352 ? 344.0 : 336.0;
         var verticalDock = width >= 960;
 
         var nextTier = showLeftSidebar
@@ -936,6 +961,27 @@ public sealed partial class ReaderPage : Page
         LeftSidebarScroll.Visibility = showLeftSidebar ? Visibility.Visible : Visibility.Collapsed;
         ActiveAuthorCard.Visibility = showLeftSidebar && _activeEntry is not null ? Visibility.Visible : Visibility.Collapsed;
 
+        // Far-Right Pinned Normal Comments Sidebar (independent layer, 336-352px wide, zero shift to center)
+        var wasInlineCommentsVisible = InlineCommentsHost.Visibility == Visibility.Visible;
+        InlineCommentsHost.Width = inlineCommentsWidth;
+        InlineCommentsHost.Visibility = showInlineComments ? Visibility.Visible : Visibility.Collapsed;
+        if (!showInlineComments)
+        {
+            CancelInlineCommentsSync();
+        }
+        else if (!wasInlineCommentsVisible)
+        {
+            if (_inlineCommentsShowingQuestion && !string.IsNullOrWhiteSpace(_questionId))
+            {
+                if (!IsInlineCommentsDisplaying(ZhihuContentKind.Question, _questionId))
+                    _ = EnsureInlineQuestionCommentsLoadedAsync();
+            }
+            else if (_activeEntry is not null && !IsInlineCommentsDisplaying(_activeEntry.Content.Kind, _activeEntry.Content.Id))
+            {
+                ScheduleInlineCommentsSync(_activeEntry.Content, immediate: true);
+            }
+        }
+
         // Dynamic Author Deduplication: hide dock author avatar whenever left Author Card is already shown
         if (showLeftSidebar && _activeEntry is not null && (_dockAuthorVisible || DockAuthorHost.Visibility == Visibility.Visible))
             ResetDockAuthorImmediate();
@@ -944,17 +990,22 @@ public sealed partial class ReaderPage : Page
         MoveQuestionHeaderTo(showLeftSidebar ? LeftSidebarQuestionHost : InlineQuestionHost);
         ApplyQuestionHeaderLayout(inSidebar: showLeftSidebar, compact: compactPaper);
 
-        // Windows 11 Fluent FloatingDock (hugs right edge of dead-center reading column)
+        // Windows 11 Fluent FloatingDock (hugs right edge of dead-center reading column, never collides with right sidebar)
         if (verticalDock)
         {
             const double dockWidth = 58;
             var dockLeft = Math.Round((width + effectiveCenterWidth) / 2.0 + 12);
-            var rightEdgeLimit = width - 16;
+            var rightEdgeLimit = showInlineComments ? (width - inlineCommentsWidth - 28) : (width - 16);
 
             if (dockLeft + dockWidth <= rightEdgeLimit)
             {
                 FloatingDock.HorizontalAlignment = HorizontalAlignment.Left;
                 FloatingDock.Margin = new Thickness(dockLeft, 0, 0, 0);
+            }
+            else if (showInlineComments)
+            {
+                FloatingDock.HorizontalAlignment = HorizontalAlignment.Right;
+                FloatingDock.Margin = new Thickness(0, 0, inlineCommentsWidth + 24, 0);
             }
             else
             {
@@ -993,19 +1044,26 @@ public sealed partial class ReaderPage : Page
             SetDividerOrientation(DockDividerMore, vertical: true);
         }
 
-        // Stream header (only shown for question answer streams with sort bar)
+        // Stream header (sort bar for questions + subtle "评论栏" toggle when ActualWidth >= 1120)
+        var showCommentsToggle = canShowInlineComments && (_streamEntries.Count > 0 || hasQuestion);
+        ToggleCommentsSidebarButton.Visibility = showCommentsToggle ? Visibility.Visible : Visibility.Collapsed;
         if (hasQuestion)
         {
+            StreamHeaderTitle.Visibility = Visibility.Visible;
+            SortBar.Visibility = Visibility.Visible;
             AnswerStreamHeader.Visibility = _streamEntries.Count > 0 || !string.IsNullOrWhiteSpace(_questionId)
                 ? Visibility.Visible
                 : Visibility.Collapsed;
-            SortBar.Visibility = Visibility.Visible;
         }
         else
         {
-            AnswerStreamHeader.Visibility = Visibility.Collapsed;
+            StreamHeaderTitle.Visibility = Visibility.Collapsed;
             SortBar.Visibility = Visibility.Collapsed;
+            AnswerStreamHeader.Visibility = showCommentsToggle ? Visibility.Visible : Visibility.Collapsed;
         }
+
+        UpdateInlineCommentsToggleState();
+        UpdateDockState();
 
         DockShareLabel.Visibility = !verticalDock && width < 560 ? Visibility.Collapsed : Visibility.Visible;
 
@@ -1368,7 +1426,12 @@ public sealed partial class ReaderPage : Page
         DockDownvoteIcon.IconVariant = isDown ? FluentIconVariant.Filled : FluentIconVariant.Regular;
         DockDownvoteIcon.Foreground = isDown ? accent : secondary;
 
+        var inlineCommentsActive = InlineCommentsHost.Visibility == Visibility.Visible && !_inlineCommentsShowingQuestion;
+        DockCommentsButton.Background = inlineCommentsActive ? pillBg : transparentBg;
+        DockCommentsIcon.IconVariant = inlineCommentsActive ? FluentIconVariant.Filled : FluentIconVariant.Regular;
+        DockCommentsIcon.Foreground = inlineCommentsActive ? accent : secondary;
         DockCommentsText.Text = article.CommentCount > 0 ? FormatCompactCount(article.CommentCount) : "评论";
+        DockCommentsText.Foreground = inlineCommentsActive ? accent : secondary;
 
         DockHeartButton.Visibility = isAnswer ? Visibility.Visible : Visibility.Collapsed;
         DockHeartButton.IsEnabled = isAnswer;
@@ -1626,13 +1689,143 @@ public sealed partial class ReaderPage : Page
             onBackToAll: () => _ = ReturnToAllCommentsAsync(content));
     }
 
-    private async Task ReturnToAllCommentsAsync(ReaderContent content)
+    private static string BuildContentCommentsSubtitle(ReaderContent content)
     {
         var authorName = string.IsNullOrWhiteSpace(content.Author.Name) ? "匿名用户" : content.Author.Name;
-        var subtitle = content.Kind == ZhihuContentKind.Article
+        return content.Kind == ZhihuContentKind.Article
             ? "专栏文章评论"
             : $"{authorName} 的回答评论";
-        CommentsPane.SetContextSubtitle(subtitle);
+    }
+
+    private bool IsInlineCommentsDisplaying(ZhihuContentKind kind, string targetId) =>
+        _inlineCommentsLoadedTarget is { } current &&
+        current.Kind == kind &&
+        string.Equals(current.Id, targetId, StringComparison.Ordinal) &&
+        InlineCommentsPane.IsDisplayingTarget(kind, targetId);
+
+    private void CancelInlineCommentsSync()
+    {
+        if (_inlineCommentsSyncTimer is not null)
+        {
+            _inlineCommentsSyncTimer.Stop();
+            _inlineCommentsSyncTimer = null;
+        }
+        _pendingInlineCommentsContent = null;
+    }
+
+    private void ResetInlineComments()
+    {
+        CancelInlineCommentsSync();
+        _inlineCommentsShowingQuestion = false;
+        _inlineCommentsLoadedTarget = null;
+        InlineCommentsPane.Clear();
+        InlineCommentsHost.Visibility = Visibility.Collapsed;
+    }
+
+    private void ScheduleInlineCommentsSync(ReaderContent content, bool immediate)
+    {
+        CancelInlineCommentsSync();
+        if (string.IsNullOrWhiteSpace(content.Id))
+            return;
+        if (immediate)
+        {
+            _ = LoadInlineContentCommentsAsync(content);
+            return;
+        }
+
+        _pendingInlineCommentsContent = content;
+        _inlineCommentsSyncTimer = DispatcherQueue.CreateTimer();
+        _inlineCommentsSyncTimer.Interval = TimeSpan.FromMilliseconds(350);
+        _inlineCommentsSyncTimer.IsRepeating = false;
+        _inlineCommentsSyncTimer.Tick += (_, _) =>
+        {
+            var target = _pendingInlineCommentsContent;
+            CancelInlineCommentsSync();
+            if (target is not null &&
+                _loaded &&
+                CanUseInlineCommentsSidebar &&
+                !_inlineCommentsCollapsed &&
+                !_inlineCommentsShowingQuestion)
+            {
+                _ = LoadInlineContentCommentsAsync(target);
+            }
+        };
+        _inlineCommentsSyncTimer.Start();
+    }
+
+    private async Task LoadInlineContentCommentsAsync(ReaderContent content)
+    {
+        if (string.IsNullOrWhiteSpace(content.Id))
+            return;
+        _inlineCommentsShowingQuestion = false;
+        if (IsInlineCommentsDisplaying(content.Kind, content.Id))
+            return;
+        _inlineCommentsLoadedTarget = (content.Kind, content.Id);
+        InlineCommentsPane.SetContextSubtitle(BuildContentCommentsSubtitle(content));
+        await InlineCommentsPane.LoadAsync(content.Kind, content.Id, content.CommentCount);
+    }
+
+    private async Task EnsureInlineQuestionCommentsLoadedAsync()
+    {
+        if (string.IsNullOrWhiteSpace(_questionId))
+            return;
+        if (IsInlineCommentsDisplaying(ZhihuContentKind.Question, _questionId))
+            return;
+        _inlineCommentsLoadedTarget = (ZhihuContentKind.Question, _questionId);
+        InlineCommentsPane.SetContextSubtitle("问题评论");
+        await InlineCommentsPane.LoadAsync(ZhihuContentKind.Question, _questionId, _questionDetail?.CommentCount ?? 0);
+    }
+
+    private async Task LoadInlineQuestionCommentsAsync(bool focusSidebar)
+    {
+        if (string.IsNullOrWhiteSpace(_questionId))
+            return;
+        CancelInlineCommentsSync();
+        _inlineCommentsShowingQuestion = true;
+        _inlineCommentsCollapsed = false;
+        UpdateResponsiveLayout();
+        await EnsureInlineQuestionCommentsLoadedAsync();
+        if (focusSidebar && InlineCommentsHost.Visibility == Visibility.Visible)
+            InlineCommentsPane.FocusCloseButton();
+    }
+
+    private void CollapseInlineCommentsSidebar()
+    {
+        _inlineCommentsCollapsed = true;
+        CancelInlineCommentsSync();
+        UpdateResponsiveLayout();
+    }
+
+    private void UpdateInlineCommentsToggleState()
+    {
+        var open = !_inlineCommentsCollapsed && InlineCommentsHost.Visibility == Visibility.Visible;
+        var brush = open
+            ? ResourceBrush("AccentTextFillColorPrimaryBrush")
+            : ResourceBrush("TextFillColorSecondaryBrush");
+        ToggleCommentsSidebarIcon.IconVariant = open ? FluentIconVariant.Filled : FluentIconVariant.Regular;
+        ToggleCommentsSidebarIcon.Foreground = brush;
+        ToggleCommentsSidebarLabel.Foreground = brush;
+        ToolTipService.SetToolTip(ToggleCommentsSidebarButton, open ? "收起右侧评论栏" : "展开右侧评论栏");
+    }
+
+    private async Task ReturnToAllCommentsAsync(ReaderContent content)
+    {
+        if (CanUseInlineCommentsSidebar)
+        {
+            // Wide screens: cleanly dismiss the centered segment popup and focus the independent right sidebar
+            CloseComments();
+            CancelInlineCommentsSync();
+            _inlineCommentsCollapsed = false;
+            _inlineCommentsShowingQuestion = false;
+            UpdateResponsiveLayout();
+            await LoadInlineContentCommentsAsync(content);
+            if (InlineCommentsHost.Visibility == Visibility.Visible)
+                InlineCommentsPane.FocusCloseButton();
+            return;
+        }
+
+        // Narrow screens: switch the modal overlay directly to all comments for this content
+        CommentsPane.SetContextSubtitle(BuildContentCommentsSubtitle(content));
         await CommentsPane.LoadAsync(content.Kind, content.Id, content.CommentCount);
     }
 
@@ -1688,6 +1881,8 @@ public sealed partial class ReaderPage : Page
         UpdateCommentsSheetLayout();
         CommentsOverlay.Visibility = Visibility.Visible;
         ReaderScroll.IsHitTestVisible = false;
+        LeftSidebarScroll.IsHitTestVisible = false;
+        InlineCommentsHost.IsHitTestVisible = false;
         FloatingDock.IsHitTestVisible = false;
         AnimateCommentsOpen();
         DispatcherQueue.TryEnqueue(() =>
@@ -1768,6 +1963,8 @@ public sealed partial class ReaderPage : Page
         CommentsSheetTranslation.Y = 0;
         CommentsSheetHost.Opacity = 1;
         ReaderScroll.IsHitTestVisible = true;
+        LeftSidebarScroll.IsHitTestVisible = true;
+        InlineCommentsHost.IsHitTestVisible = true;
         FloatingDock.IsHitTestVisible = true;
         if (wasOpen && _loaded) _commentsPreviousFocus?.Focus(FocusState.Programmatic);
         _commentsPreviousFocus = null;
@@ -1932,8 +2129,27 @@ public sealed partial class ReaderPage : Page
     private async void QuestionComments_Click(object sender, RoutedEventArgs args)
     {
         if (string.IsNullOrWhiteSpace(_questionId)) return;
+        if (CanUseInlineCommentsSidebar)
+        {
+            await LoadInlineQuestionCommentsAsync(focusSidebar: true);
+            return;
+        }
         var count = _questionDetail?.CommentCount ?? 0;
         await ShowCommentsOverlayAsync(ZhihuContentKind.Question, _questionId, count, "问题评论");
+    }
+
+    private async void ToggleCommentsSidebar_Click(object sender, RoutedEventArgs args)
+    {
+        if (!CanUseInlineCommentsSidebar) return;
+        _inlineCommentsCollapsed = !_inlineCommentsCollapsed;
+        UpdateResponsiveLayout();
+        if (!_inlineCommentsCollapsed)
+        {
+            if (_inlineCommentsShowingQuestion && !string.IsNullOrWhiteSpace(_questionId))
+                await LoadInlineQuestionCommentsAsync(focusSidebar: true);
+            else if (_activeEntry is not null)
+                await LoadInlineContentCommentsAsync(_activeEntry.Content);
+        }
     }
 
     private void QuestionShare_Click(object sender, RoutedEventArgs args)
@@ -2045,11 +2261,31 @@ public sealed partial class ReaderPage : Page
     private async void Comments_Click(object sender, RoutedEventArgs args)
     {
         if (_activeEntry?.Content is not { } article) return;
-        var authorName = string.IsNullOrWhiteSpace(article.Author.Name) ? "匿名用户" : article.Author.Name;
-        var subtitle = article.Kind == ZhihuContentKind.Article
-            ? "专栏文章评论"
-            : $"{authorName} 的回答评论";
-        await ShowCommentsOverlayAsync(article.Kind, article.Id, article.CommentCount, subtitle);
+        if (CanUseInlineCommentsSidebar)
+        {
+            if (_inlineCommentsCollapsed)
+            {
+                _inlineCommentsCollapsed = false;
+                _inlineCommentsShowingQuestion = false;
+                UpdateResponsiveLayout();
+                await LoadInlineContentCommentsAsync(article);
+            }
+            else if (_inlineCommentsShowingQuestion)
+            {
+                _inlineCommentsShowingQuestion = false;
+                UpdateResponsiveLayout();
+                await LoadInlineContentCommentsAsync(article);
+                if (InlineCommentsHost.Visibility == Visibility.Visible)
+                    InlineCommentsPane.FocusCloseButton();
+            }
+            else
+            {
+                CollapseInlineCommentsSidebar();
+            }
+            return;
+        }
+
+        await ShowCommentsOverlayAsync(article.Kind, article.Id, article.CommentCount, BuildContentCommentsSubtitle(article));
     }
 
     private void Bookmark_Click(object sender, RoutedEventArgs args)

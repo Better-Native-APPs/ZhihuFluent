@@ -27,7 +27,7 @@ public sealed class NativeZhihuDocumentRenderer(
     AppSettingsService settings,
     ZhihuStickerService? stickers = null)
 {
-    private readonly record struct RenderOptions(double FontSize, double LineHeight, bool Compact);
+    private readonly record struct RenderOptions(double FontSize, double LineHeight, bool Compact, FontFamily ReadingFont);
 
     private sealed record SegmentRenderContext(
         IReadOnlyDictionary<string, ZhihuSegmentInfo> ByPid,
@@ -79,7 +79,8 @@ public sealed class NativeZhihuDocumentRenderer(
 
     public StackPanel Render(ZhihuDocument document)
     {
-        var options = new RenderOptions(settings.Current.FontSize, settings.Current.LineHeight, Compact: false);
+        var readingFont = AppSettingsService.ResolveReadingFontFamily(settings.Current);
+        var options = new RenderOptions(settings.Current.FontSize, settings.Current.LineHeight, Compact: false, readingFont);
         return RenderBlocks(document.Blocks, options);
     }
 
@@ -89,7 +90,8 @@ public sealed class NativeZhihuDocumentRenderer(
         Action<ZhihuSegmentInfo, ZhihuSegmentMark, string>? onSegmentClick = null,
         Func<ZhihuSegmentInfo, ZhihuSegmentMark, string, bool, Task<bool>>? onSegmentLike = null)
     {
-        var options = new RenderOptions(settings.Current.FontSize, settings.Current.LineHeight, Compact: false);
+        var readingFont = AppSettingsService.ResolveReadingFontFamily(settings.Current);
+        var options = new RenderOptions(settings.Current.FontSize, settings.Current.LineHeight, Compact: false, readingFont);
         SegmentRenderContext? segmentContext = null;
         if (segmentInfos is { Count: > 0 })
         {
@@ -111,7 +113,8 @@ public sealed class NativeZhihuDocumentRenderer(
 
     public StackPanel RenderCompact(ZhihuDocument document, double fontSize = 14)
     {
-        var options = new RenderOptions(fontSize, Math.Round(fontSize * 1.55), Compact: true);
+        var readingFont = AppSettingsService.ResolveReadingFontFamily(settings.Current);
+        var options = new RenderOptions(fontSize, Math.Round(fontSize * 1.55), Compact: true, readingFont);
         return RenderBlocks(document.Blocks, options);
     }
 
@@ -131,7 +134,7 @@ public sealed class NativeZhihuDocumentRenderer(
     {
         var panel = new StackPanel
         {
-            Spacing = options.Compact ? 6 : 16,
+            Spacing = options.Compact ? 6 : 14,
             HorizontalAlignment = HorizontalAlignment.Stretch
         };
         foreach (var block in blocks)
@@ -167,7 +170,7 @@ public sealed class NativeZhihuDocumentRenderer(
             Style = Style("DocumentDividerStyle"),
             Margin = options.Compact ? new Thickness(0, 4, 0, 4) : new Thickness(0, 10, 0, 10)
         },
-        _ => new TextBlock { Text = "暂不支持的内容块", TextWrapping = TextWrapping.Wrap }
+        _ => new TextBlock { Text = "暂不支持的内容块", FontFamily = options.ReadingFont, TextWrapping = TextWrapping.Wrap }
     };
 
     private UIElement RenderHeading(HeadingBlock heading, RenderOptions options)
@@ -193,6 +196,7 @@ public sealed class NativeZhihuDocumentRenderer(
         var rich = new RichTextBlock
         {
             IsTextSelectionEnabled = !options.Compact,
+            FontFamily = options.ReadingFont,
             FontSize = fontSize,
             LineHeight = Math.Round(fontSize * 1.38),
             FontWeight = weight,
@@ -249,6 +253,7 @@ public sealed class NativeZhihuDocumentRenderer(
         var titleBlock = new TextBlock
         {
             Text = titleText,
+            FontFamily = options.ReadingFont,
             FontSize = options.Compact ? 12.5 : 13.5,
             FontWeight = FontWeights.SemiBold,
             VerticalAlignment = VerticalAlignment.Center
@@ -321,7 +326,7 @@ public sealed class NativeZhihuDocumentRenderer(
             IsTextSelectionEnabled = !options.Compact,
             FontSize = options.FontSize,
             LineHeight = options.LineHeight,
-            FontFamily = new FontFamily(!options.Compact && settings.Current.UseSerifFont ? "SimSun" : "Microsoft YaHei UI"),
+            FontFamily = options.ReadingFont,
             TextWrapping = TextWrapping.Wrap
         };
         var paragraph = new Paragraph();
@@ -401,7 +406,8 @@ public sealed class NativeZhihuDocumentRenderer(
                     if (seg.Right <= seg.Left + 0.5)
                         continue;
 
-                    var y = Math.Round(seg.Bottom + 1.5, 1);
+                    var glyphBottom = Math.Min(seg.Bottom - 2.0, seg.Top + options.FontSize * 1.18);
+                    var y = Math.Round(glyphBottom + 0.5, 1);
                     overlayCanvas.Children.Add(new Line
                     {
                         X1 = seg.Left,
@@ -409,9 +415,9 @@ public sealed class NativeZhihuDocumentRenderer(
                         Y1 = y,
                         Y2 = y,
                         Stroke = strokeBrush,
-                        StrokeThickness = 1.4,
-                        StrokeDashArray = new DoubleCollection { 2.5, 2.5 },
-                        Opacity = 0.85,
+                        StrokeThickness = 1.15,
+                        StrokeDashArray = new DoubleCollection { 2.0, 2.0 },
+                        Opacity = 0.72,
                         IsHitTestVisible = false
                     });
                 }
@@ -573,38 +579,28 @@ public sealed class NativeZhihuDocumentRenderer(
         Point? pointerPosition)
     {
         var state = span.State;
-        var flyout = new CommandBarFlyout
+        var flyout = new MenuFlyout
         {
-            Placement = FlyoutPlacementMode.Top,
-            AlwaysExpanded = false
+            Placement = FlyoutPlacementMode.Top
         };
 
-        // 1. Like button
+        // 1. Like highlight
         var likeIcon = new FluentSymbolIcon
         {
             Symbol = FluentSymbol.ThumbLike,
             IconVariant = state.IsLiked ? FluentIconVariant.Filled : FluentIconVariant.Regular
         };
-        var likeButton = new AppBarButton
+        var likeLabel = state.IsLiked
+            ? (state.LikeCount > 0 ? $"已赞同划线 · {FormatSegmentCount(state.LikeCount)}" : "已赞同划线")
+            : (state.LikeCount > 0 ? $"赞同划线 · {FormatSegmentCount(state.LikeCount)}" : "赞同划线");
+        var likeItem = new MenuFlyoutItem
         {
+            Text = likeLabel,
             Icon = likeIcon,
-            IsEnabled = segments.OnSegmentLike is not null
+            IsEnabled = segments.OnSegmentLike is not null && !state.LikeBusy
         };
-
-        void UpdateLikeVisual()
-        {
-            likeIcon.IconVariant = state.IsLiked ? FluentIconVariant.Filled : FluentIconVariant.Regular;
-            var label = state.IsLiked
-                ? (state.LikeCount > 0 ? $"已赞同 {FormatSegmentCount(state.LikeCount)}" : "已赞同")
-                : (state.LikeCount > 0 ? $"赞同 {FormatSegmentCount(state.LikeCount)}" : "赞同");
-            likeButton.Label = label;
-            ToolTipService.SetToolTip(likeButton, label);
-            AutomationProperties.SetName(likeButton, label);
-        }
-
-        UpdateLikeVisual();
-
-        likeButton.Click += async (_, _) =>
+        AutomationProperties.SetName(likeItem, likeLabel);
+        likeItem.Click += async (_, _) =>
         {
             if (state.LikeBusy || segments.OnSegmentLike is null)
                 return;
@@ -614,7 +610,6 @@ public sealed class NativeZhihuDocumentRenderer(
             var nextLiked = !prevLiked;
             state.IsLiked = nextLiked;
             state.LikeCount = Math.Max(0, prevCount + (nextLiked ? 1 : -1));
-            UpdateLikeVisual();
             try
             {
                 var ok = await segments.OnSegmentLike(span.Info, span.Mark, span.Snippet, nextLiked);
@@ -622,57 +617,53 @@ public sealed class NativeZhihuDocumentRenderer(
                 {
                     state.IsLiked = prevLiked;
                     state.LikeCount = prevCount;
-                    UpdateLikeVisual();
                 }
             }
             catch (Exception)
             {
                 state.IsLiked = prevLiked;
                 state.LikeCount = prevCount;
-                UpdateLikeVisual();
             }
             finally
             {
                 state.LikeBusy = false;
             }
         };
+        flyout.Items.Add(likeItem);
 
-        // 2. Comments button
+        // 2. View highlight comments
         var commentLabel = state.CommentCount > 0
-            ? $"评论 {FormatSegmentCount(state.CommentCount)}"
-            : "查看评论";
-        var commentButton = new AppBarButton
+            ? $"查看 {FormatSegmentCount(state.CommentCount)} 条划线评论"
+            : "查看划线评论";
+        var commentItem = new MenuFlyoutItem
         {
-            Label = commentLabel,
+            Text = commentLabel,
             Icon = new FluentSymbolIcon { Symbol = FluentSymbol.Comment },
             IsEnabled = segments.OnSegmentClick is not null && span.Mark.SegmentIds.Count > 0
         };
-        ToolTipService.SetToolTip(commentButton, commentLabel);
-        AutomationProperties.SetName(commentButton, commentLabel);
-        commentButton.Click += (_, _) =>
+        AutomationProperties.SetName(commentItem, commentLabel);
+        commentItem.Click += (_, _) =>
         {
-            flyout.Hide();
             segments.OnSegmentClick?.Invoke(span.Info, span.Mark, span.Snippet);
         };
+        flyout.Items.Add(commentItem);
 
-        // 3. Copy button
-        var copyButton = new AppBarButton
+        // 3. Separator
+        flyout.Items.Add(new MenuFlyoutSeparator());
+
+        // 4. Copy highlight snippet
+        var copyItem = new MenuFlyoutItem
         {
-            Label = "复制",
+            Text = "复制划线内容",
             Icon = new FluentSymbolIcon { Symbol = FluentSymbol.Copy }
         };
-        ToolTipService.SetToolTip(copyButton, "复制");
-        AutomationProperties.SetName(copyButton, "复制划线文字");
-        copyButton.Click += (_, _) =>
+        AutomationProperties.SetName(copyItem, "复制划线内容");
+        copyItem.Click += (_, _) =>
         {
             var quoteText = string.IsNullOrWhiteSpace(span.Snippet) ? span.Info.Text : span.Snippet;
             CopyToClipboard(quoteText);
-            flyout.Hide();
         };
-
-        flyout.PrimaryCommands.Add(likeButton);
-        flyout.PrimaryCommands.Add(commentButton);
-        flyout.PrimaryCommands.Add(copyButton);
+        flyout.Items.Add(copyItem);
 
         var clickAnchorPoint = ResolveRunAnchorPoint(clickedRun, pointerPosition, hostText);
         flyout.ShowAt(hostText, new FlyoutShowOptions
@@ -1096,6 +1087,7 @@ public sealed class NativeZhihuDocumentRenderer(
         var text = new TextBlock
         {
             Text = PlainText(children),
+            FontFamily = options.ReadingFont,
             FontSize = options.FontSize,
             TextWrapping = TextWrapping.Wrap,
             VerticalAlignment = VerticalAlignment.Center
@@ -1436,6 +1428,7 @@ public sealed class NativeZhihuDocumentRenderer(
             {
                 Text = ordered ? $"{startNumber + index}." : "•",
                 MinWidth = options.Compact ? 16 : 22,
+                FontFamily = options.ReadingFont,
                 FontSize = options.FontSize,
                 LineHeight = options.LineHeight,
                 Foreground = (Brush)Application.Current.Resources["TextFillColorSecondaryBrush"]
@@ -1487,6 +1480,7 @@ public sealed class NativeZhihuDocumentRenderer(
                 {
                     Text = "•",
                     MinWidth = options.Compact ? 16 : 20,
+                    FontFamily = options.ReadingFont,
                     FontSize = options.FontSize,
                     LineHeight = options.LineHeight,
                     Foreground = (Brush)Application.Current.Resources["TextFillColorSecondaryBrush"]
@@ -1509,6 +1503,7 @@ public sealed class NativeZhihuDocumentRenderer(
     {
         var summaryBlock = new RichTextBlock
         {
+            FontFamily = options.ReadingFont,
             FontSize = options.FontSize,
             FontWeight = FontWeights.SemiBold,
             TextWrapping = TextWrapping.Wrap,
@@ -1572,6 +1567,7 @@ public sealed class NativeZhihuDocumentRenderer(
 
             var rich = new RichTextBlock
             {
+                FontFamily = options.ReadingFont,
                 FontSize = entryFontSize,
                 LineHeight = entryLineHeight,
                 TextWrapping = TextWrapping.Wrap,
@@ -1699,6 +1695,7 @@ public sealed class NativeZhihuDocumentRenderer(
                 body.Children.Add(new TextBlock
                 {
                     Text = block.Caption,
+                    FontFamily = options.ReadingFont,
                     TextWrapping = TextWrapping.Wrap,
                     FontSize = 12,
                     Foreground = (Brush)Application.Current.Resources["TextFillColorSecondaryBrush"],
@@ -1780,6 +1777,7 @@ public sealed class NativeZhihuDocumentRenderer(
                 {
                     TextWrapping = TextWrapping.Wrap,
                     IsTextSelectionEnabled = !options.Compact,
+                    FontFamily = options.ReadingFont,
                     FontSize = cellFontSize,
                     LineHeight = cellLineHeight,
                     FontWeight = isHeader ? FontWeights.SemiBold : FontWeights.Normal,
@@ -1872,6 +1870,7 @@ public sealed class NativeZhihuDocumentRenderer(
         {
             Text = string.IsNullOrWhiteSpace(link.Title) ? resolvedUrl : link.Title,
             Style = Style("BodyStrongTextBlockStyle"),
+            FontFamily = options.ReadingFont,
             FontSize = options.Compact ? 13 : 14,
             MaxLines = 2,
             TextTrimming = TextTrimming.CharacterEllipsis,

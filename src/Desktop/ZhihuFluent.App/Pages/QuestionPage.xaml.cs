@@ -31,6 +31,7 @@ public sealed partial class QuestionPage : Page
     private readonly NativeZhihuDocumentRenderer _renderer;
     private readonly List<ZhihuAnswerDetail> _answers = [];
     private readonly HashSet<string> _answerIds = new(StringComparer.Ordinal);
+    private readonly List<(TextBlock AuthorName, TextBlock? Excerpt)> _answerTypographyBlocks = [];
     private QuestionNavigationRequest _request = new("");
     private ZhihuQuestionDetail? _detail;
     private CancellationTokenSource? _loadCancellation;
@@ -47,6 +48,7 @@ public sealed partial class QuestionPage : Page
     private bool _suppressSortSelection;
     private bool _hasLoadedOnce;
     private bool _pendingReload;
+    private bool _settingsSubscribed;
     private Storyboard? _commentsStoryboard;
     private Control? _commentsPreviousFocus;
 
@@ -61,6 +63,7 @@ public sealed partial class QuestionPage : Page
         _renderer = App.Services.GetRequiredService<NativeZhihuDocumentRenderer>();
         CommentsPane.CloseRequested += (_, _) => CloseComments();
         Loaded += OnLoaded;
+        Unloaded += OnUnloaded;
     }
 
     protected override void OnNavigatedTo(NavigationEventArgs args)
@@ -102,15 +105,53 @@ public sealed partial class QuestionPage : Page
 
     private async void OnLoaded(object sender, RoutedEventArgs args)
     {
+        if (!_settingsSubscribed)
+        {
+            _settings.Changed += OnSettingsChanged;
+            _settingsSubscribed = true;
+        }
         if (!BackToTopShadow.Receivers.Contains(QuestionScroll))
             BackToTopShadow.Receivers.Add(QuestionScroll);
         if (!RefreshFabShadow.Receivers.Contains(QuestionScroll))
             RefreshFabShadow.Receivers.Add(QuestionScroll);
+        ApplyTypography();
         if (_pendingReload || !_hasLoadedOnce)
         {
             _pendingReload = false;
             await LoadQuestionAsync();
         }
+    }
+
+    private void OnUnloaded(object sender, RoutedEventArgs args)
+    {
+        if (_settingsSubscribed)
+        {
+            _settings.Changed -= OnSettingsChanged;
+            _settingsSubscribed = false;
+        }
+    }
+
+    private void OnSettingsChanged(object? sender, EventArgs args) => DispatcherQueue.TryEnqueue(ApplyTypography);
+
+    private void ApplyTypography()
+    {
+        var current = _settings.Current;
+        var readingFont = AppSettingsService.ResolveReadingFontFamily(current);
+        QuestionTitleText.FontFamily = readingFont;
+        var excerptSize = Math.Clamp(Math.Max(15, current.FontSize - 1), 15, 22);
+        var excerptLineHeight = Math.Round(excerptSize * 1.62);
+        foreach (var (authorName, excerpt) in _answerTypographyBlocks)
+        {
+            authorName.FontFamily = readingFont;
+            if (excerpt is not null)
+            {
+                excerpt.FontFamily = readingFont;
+                excerpt.FontSize = excerptSize;
+                excerpt.LineHeight = excerptLineHeight;
+            }
+        }
+        if (_detail is not null && QuestionDetailSection.Visibility == Visibility.Visible)
+            RenderQuestionDetailBody();
     }
 
     private async Task LoadQuestionAsync()
@@ -135,6 +176,7 @@ public sealed partial class QuestionPage : Page
         UpdateQuestionActionButtons();
         _answers.Clear();
         _answerIds.Clear();
+        _answerTypographyBlocks.Clear();
         AnswerCards.Children.Clear();
         TopicPills.Children.Clear();
         TopicPills.Visibility = Visibility.Collapsed;
@@ -210,6 +252,7 @@ public sealed partial class QuestionPage : Page
         _offset = 0;
         _answers.Clear();
         _answerIds.Clear();
+        _answerTypographyBlocks.Clear();
         AnswerCards.Children.Clear();
         EmptyAnswersText.Visibility = Visibility.Collapsed;
         AnswersRetryButton.Visibility = Visibility.Collapsed;
@@ -335,10 +378,14 @@ public sealed partial class QuestionPage : Page
         else
         {
             var summary = _client.DocumentParser.ExtractPlainText(_detail.DetailHtml, 180);
+            var excerptSize = Math.Clamp(Math.Max(15, _settings.Current.FontSize - 1), 15, 22);
             QuestionDetailHost.Children.Add(new TextBlock
             {
                 Text = summary,
                 Style = ResourceStyle("FeedExcerptTextStyle"),
+                FontFamily = AppSettingsService.ResolveReadingFontFamily(_settings.Current),
+                FontSize = excerptSize,
+                LineHeight = Math.Round(excerptSize * 1.62),
                 MaxLines = 3
             });
         }
@@ -413,15 +460,18 @@ public sealed partial class QuestionPage : Page
         _ = LoadAvatarAsync(avatar, answer.Author.AvatarUrl, token);
         authorRow.Children.Add(avatar);
 
+        var readingFont = AppSettingsService.ResolveReadingFontFamily(_settings.Current);
         var authorMeta = new StackPanel { Spacing = 1, VerticalAlignment = VerticalAlignment.Center };
-        authorMeta.Children.Add(new TextBlock
+        var authorNameBlock = new TextBlock
         {
             Text = answer.Author.Name,
+            FontFamily = readingFont,
             FontSize = 14,
             FontWeight = FontWeights.SemiBold,
             MaxLines = 1,
             TextTrimming = TextTrimming.CharacterEllipsis
-        });
+        };
+        authorMeta.Children.Add(authorNameBlock);
         if (!string.IsNullOrWhiteSpace(answer.Author.Headline))
         {
             authorMeta.Children.Add(new TextBlock
@@ -450,19 +500,23 @@ public sealed partial class QuestionPage : Page
         content.Children.Add(authorRow);
 
         // 4-line excerpt scaled to user reading font size
+        TextBlock? excerptBlock = null;
         var excerptText = _client.DocumentParser.ExtractPlainText(answer.RawHtml, 340);
         if (!string.IsNullOrWhiteSpace(excerptText))
         {
             var excerptSize = Math.Clamp(Math.Max(15, _settings.Current.FontSize - 1), 15, 22);
-            content.Children.Add(new TextBlock
+            excerptBlock = new TextBlock
             {
                 Text = excerptText,
                 Style = ResourceStyle("FeedExcerptTextStyle"),
+                FontFamily = readingFont,
                 FontSize = excerptSize,
                 LineHeight = Math.Round(excerptSize * 1.62),
                 MaxLines = 4
-            });
+            };
+            content.Children.Add(excerptBlock);
         }
+        _answerTypographyBlocks.Add((authorNameBlock, excerptBlock));
 
         var openArea = new Border
         {

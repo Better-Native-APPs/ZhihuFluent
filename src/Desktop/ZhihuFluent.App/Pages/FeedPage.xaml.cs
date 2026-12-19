@@ -180,14 +180,18 @@ public sealed partial class FeedPage : Page
 
     private void ApplyFeedCardTypography(TextBlock title, TextBlock? excerpt)
     {
-        var baseSize = _settings.Current.FontSize;
+        var current = _settings.Current;
+        var readingFont = AppSettingsService.ResolveReadingFontFamily(current);
+        var baseSize = current.FontSize;
         var titleSize = Math.Clamp(baseSize + 2, 18, 24);
+        title.FontFamily = readingFont;
         title.FontSize = titleSize;
         title.LineHeight = Math.Round(titleSize * 1.44);
         title.FontWeight = FontWeights.Bold;
         if (excerpt is not null)
         {
             var excerptSize = Math.Clamp(Math.Max(15, baseSize - 1), 15, 22);
+            excerpt.FontFamily = readingFont;
             excerpt.FontSize = excerptSize;
             excerpt.LineHeight = Math.Round(excerptSize * 1.62);
             excerpt.MaxLines = 4;
