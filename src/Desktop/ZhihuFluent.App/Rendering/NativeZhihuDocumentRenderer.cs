@@ -414,6 +414,28 @@ public sealed class NativeZhihuDocumentRenderer(
             }
         }
 
+        var redrawQueued = false;
+
+        void ScheduleRedrawDashedUnderlines(bool force = false)
+        {
+            if (force)
+                hasDrawn = false;
+            if (redrawQueued)
+                return;
+            redrawQueued = true;
+            var dq = text.DispatcherQueue;
+            if (dq is null)
+            {
+                redrawQueued = false;
+                return;
+            }
+            dq.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
+            {
+                redrawQueued = false;
+                RedrawDashedUnderlines(force);
+            });
+        }
+
         void RedrawDashedUnderlines(bool force = false)
         {
             if (!text.IsLoaded || text.ActualWidth <= 0 || text.ActualHeight <= 0)
@@ -422,7 +444,7 @@ public sealed class NativeZhihuDocumentRenderer(
             var width = Math.Round(text.ActualWidth, 1);
             var height = Math.Round(text.ActualHeight, 1);
             var theme = text.ActualTheme;
-            if (!force && hasDrawn && width == lastWidth && height == lastHeight && theme == lastTheme)
+            if (!force && hasDrawn && Math.Abs(width - lastWidth) < 1.0 && Math.Abs(height - lastHeight) < 1.0 && theme == lastTheme)
                 return;
 
             lastWidth = width;
@@ -437,11 +459,15 @@ public sealed class NativeZhihuDocumentRenderer(
                 var lineSegments = CollectRunLineSegments(entry.Run);
                 foreach (var seg in lineSegments)
                 {
-                    if (seg.Right <= seg.Left + 0.5)
+                    if (!double.IsFinite(seg.Left) || !double.IsFinite(seg.Right) ||
+                        !double.IsFinite(seg.Top) || !double.IsFinite(seg.Bottom) ||
+                        seg.Right <= seg.Left + 0.5)
                         continue;
 
                     var glyphBottom = Math.Min(seg.Bottom - 0.5, seg.Top + options.FontSize * 1.32);
                     var y = Math.Round(glyphBottom, 1);
+                    if (!double.IsFinite(y) || y < 0)
+                        continue;
                     var line = new Line
                     {
                         X1 = seg.Left,
@@ -464,16 +490,19 @@ public sealed class NativeZhihuDocumentRenderer(
         text.Loaded += (_, _) =>
         {
             ApplySegmentHighlightTheme();
-            RedrawDashedUnderlines(force: true);
+            ScheduleRedrawDashedUnderlines(force: true);
         };
-        text.SizeChanged += (_, _) => RedrawDashedUnderlines();
-        text.LayoutUpdated += (_, _) => RedrawDashedUnderlines();
+        text.SizeChanged += (_, _) => ScheduleRedrawDashedUnderlines();
         text.ActualThemeChanged += (_, _) =>
         {
             ApplySegmentHighlightTheme();
-            RedrawDashedUnderlines(force: true);
+            ScheduleRedrawDashedUnderlines(force: true);
         };
-        text.Unloaded += (_, _) => hasDrawn = false;
+        text.Unloaded += (_, _) =>
+        {
+            hasDrawn = false;
+            redrawQueued = false;
+        };
 
         return container;
     }
@@ -619,43 +648,70 @@ public sealed class NativeZhihuDocumentRenderer(
         {
             Placement = FlyoutPlacementMode.Top
         };
-        var presenterStyle = new Style(typeof(FlyoutPresenter));
-        presenterStyle.Setters.Add(new Setter(Control.PaddingProperty, new Thickness(4, 2, 4, 2)));
-        presenterStyle.Setters.Add(new Setter(FrameworkElement.MinWidthProperty, 0.0));
-        presenterStyle.Setters.Add(new Setter(FrameworkElement.MinHeightProperty, 0.0));
-        presenterStyle.Setters.Add(new Setter(Control.CornerRadiusProperty, new CornerRadius(8)));
-        flyout.FlyoutPresenterStyle = presenterStyle;
 
-        var bar = new CommandBar
+        var bar = new StackPanel
         {
-            DefaultLabelPosition = CommandBarDefaultLabelPosition.Right,
-            OverflowButtonVisibility = CommandBarOverflowButtonVisibility.Collapsed,
-            IsDynamicOverflowEnabled = false,
-            Background = new SolidColorBrush(Colors.Transparent)
+            Orientation = Orientation.Horizontal,
+            Spacing = 2,
+            Margin = new Thickness(-8, -8, -8, -8)
         };
         AutomationProperties.SetName(bar, "划线操作栏");
+
+        Button MakeBarButton(FluentSymbolIcon icon, TextBlock labelBlock, bool enabled)
+        {
+            AutomationProperties.SetAccessibilityView(icon, AccessibilityView.Raw);
+            var row = new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                Spacing = 6,
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            row.Children.Add(icon);
+            row.Children.Add(labelBlock);
+            return new Button
+            {
+                Style = Application.Current.Resources.TryGetValue("FluentSubtleButtonStyle", out var st) ? st as Style : null,
+                Padding = new Thickness(10, 6, 10, 6),
+                CornerRadius = new CornerRadius(4),
+                IsEnabled = enabled,
+                Content = row
+            };
+        }
+
+        Border MakeBarDivider()
+        {
+            var sep = new Border
+            {
+                Width = 1,
+                Height = 16,
+                Margin = new Thickness(2, 0, 2, 0),
+                VerticalAlignment = VerticalAlignment.Center,
+                Background = ResourceBrush("DividerStrokeColorDefaultBrush")
+            };
+            AutomationProperties.SetAccessibilityView(sep, AccessibilityView.Raw);
+            return sep;
+        }
 
         // 1. Like highlight
         var likeIcon = new FluentSymbolIcon
         {
             Symbol = FluentSymbol.ThumbLike,
+            FontSize = 15,
+            VerticalAlignment = VerticalAlignment.Center,
             IconVariant = state.IsLiked ? FluentIconVariant.Filled : FluentIconVariant.Regular
         };
-        var likeButton = new AppBarButton
-        {
-            Icon = likeIcon,
-            IsEnabled = segments.OnSegmentLike is not null && !state.LikeBusy
-        };
+        var likeText = new TextBlock { FontSize = 13, VerticalAlignment = VerticalAlignment.Center };
+        var likeButton = MakeBarButton(likeIcon, likeText, segments.OnSegmentLike is not null && !state.LikeBusy);
         void SyncLikeButton()
         {
-            likeButton.Label = state.IsLiked
+            likeText.Text = state.IsLiked
                 ? (state.LikeCount > 0 ? $"已赞同 {FormatSegmentCount(state.LikeCount)}" : "已赞同")
                 : (state.LikeCount > 0 ? $"赞同 {FormatSegmentCount(state.LikeCount)}" : "赞同");
             likeIcon.IconVariant = state.IsLiked ? FluentIconVariant.Filled : FluentIconVariant.Regular;
             likeButton.Foreground = state.IsLiked
                 ? ResourceBrush("AccentTextFillColorPrimaryBrush")
                 : ResourceBrush("TextFillColorPrimaryBrush");
-            AutomationProperties.SetName(likeButton, likeButton.Label);
+            AutomationProperties.SetName(likeButton, likeText.Text);
         }
         SyncLikeButton();
         likeButton.Click += async (_, _) =>
@@ -692,32 +748,31 @@ public sealed class NativeZhihuDocumentRenderer(
                 likeButton.IsEnabled = true;
             }
         };
-        bar.PrimaryCommands.Add(likeButton);
+        bar.Children.Add(likeButton);
+        bar.Children.Add(MakeBarDivider());
 
         // 2. View highlight comments
         var commentLabel = state.CommentCount > 0
             ? $"评论 {FormatSegmentCount(state.CommentCount)}"
             : "查看评论";
-        var commentButton = new AppBarButton
-        {
-            Label = commentLabel,
-            Icon = new FluentSymbolIcon { Symbol = FluentSymbol.Comment },
-            IsEnabled = segments.OnSegmentClick is not null && span.Mark.SegmentIds.Count > 0
-        };
+        var commentButton = MakeBarButton(
+            new FluentSymbolIcon { Symbol = FluentSymbol.Comment, FontSize = 15, VerticalAlignment = VerticalAlignment.Center },
+            new TextBlock { Text = commentLabel, FontSize = 13, VerticalAlignment = VerticalAlignment.Center },
+            segments.OnSegmentClick is not null && span.Mark.SegmentIds.Count > 0);
         AutomationProperties.SetName(commentButton, commentLabel);
         commentButton.Click += (_, _) =>
         {
             flyout.Hide();
             segments.OnSegmentClick?.Invoke(span.Info, span.Mark, span.Snippet);
         };
-        bar.PrimaryCommands.Add(commentButton);
+        bar.Children.Add(commentButton);
+        bar.Children.Add(MakeBarDivider());
 
         // 3. Copy highlight snippet
-        var copyButton = new AppBarButton
-        {
-            Label = "复制",
-            Icon = new FluentSymbolIcon { Symbol = FluentSymbol.Copy }
-        };
+        var copyButton = MakeBarButton(
+            new FluentSymbolIcon { Symbol = FluentSymbol.Copy, FontSize = 15, VerticalAlignment = VerticalAlignment.Center },
+            new TextBlock { Text = "复制", FontSize = 13, VerticalAlignment = VerticalAlignment.Center },
+            enabled: true);
         AutomationProperties.SetName(copyButton, "复制划线内容");
         copyButton.Click += (_, _) =>
         {
@@ -725,17 +780,31 @@ public sealed class NativeZhihuDocumentRenderer(
             CopyToClipboard(quoteText);
             flyout.Hide();
         };
-        bar.PrimaryCommands.Add(copyButton);
+        bar.Children.Add(copyButton);
 
         flyout.Content = bar;
 
-        var clickAnchorPoint = ResolveRunAnchorPoint(clickedRun, pointerPosition, hostText);
-        flyout.ShowAt(hostText, new FlyoutShowOptions
+        try
         {
-            Position = clickAnchorPoint,
-            Placement = FlyoutPlacementMode.Top,
-            ShowMode = FlyoutShowMode.Auto
-        });
+            var anchor = ResolveRunAnchorPoint(clickedRun, pointerPosition, hostText);
+            var options = new FlyoutShowOptions
+            {
+                Placement = FlyoutPlacementMode.Top,
+                ShowMode = FlyoutShowMode.Auto
+            };
+            if (double.IsFinite(anchor.X) && double.IsFinite(anchor.Y) &&
+                hostText.ActualWidth > 0 && hostText.ActualHeight > 0)
+            {
+                options.Position = new Point(
+                    Math.Clamp(anchor.X, 0, hostText.ActualWidth),
+                    Math.Clamp(anchor.Y, 0, hostText.ActualHeight));
+            }
+            flyout.ShowAt(hostText, options);
+        }
+        catch
+        {
+            // Ignore detached element show races.
+        }
     }
 
     private static List<ResolvedSegmentSpan> BuildResolvedSegmentSpans(ZhihuSegmentInfo segInfo, string paragraphPlain)

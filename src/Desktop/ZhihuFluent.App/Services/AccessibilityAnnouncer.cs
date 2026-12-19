@@ -20,9 +20,9 @@ public static class AccessibilityAnnouncer
 
         try
         {
-            var peer = FrameworkElementAutomationPeer.FromElement(element)
-                ?? FrameworkElementAutomationPeer.CreatePeerForElement(element);
-            peer?.RaiseNotificationEvent(kind, processing, message.Trim(), activityId);
+            if (FrameworkElementAutomationPeer.FromElement(element) is not { } peer)
+                return;
+            peer.RaiseNotificationEvent(kind, processing, message.Trim(), activityId);
         }
         catch
         {
