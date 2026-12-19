@@ -7,7 +7,7 @@ public sealed record ZhihuDocument(IReadOnlyList<ZhihuBlock> Blocks);
 
 public abstract record ZhihuBlock;
 
-public sealed record ParagraphBlock(IReadOnlyList<ZhihuInline> Inlines) : ZhihuBlock;
+public sealed record ParagraphBlock(IReadOnlyList<ZhihuInline> Inlines, string? ParagraphId = null) : ZhihuBlock;
 
 public sealed record HeadingBlock(int Level, IReadOnlyList<ZhihuInline> Inlines) : ZhihuBlock;
 

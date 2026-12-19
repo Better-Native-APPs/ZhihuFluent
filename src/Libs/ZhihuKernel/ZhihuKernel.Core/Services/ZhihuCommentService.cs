@@ -89,6 +89,64 @@ public sealed class ZhihuCommentService(ZhihuHttpSession session, IZhihuDocument
         }
     }
 
+    public async Task<ZhihuPagedResult<ZhihuComment>> GetSegmentCommentsAsync(
+        ZhihuContentKind targetKind,
+        string targetId,
+        string segmentId,
+        string? nextUrl = null,
+        int limit = 20,
+        string orderBy = "score",
+        CancellationToken cancellationToken = default)
+    {
+        try
+        {
+            if (nextUrl is not null)
+            {
+                return ZhihuJson.Page(
+                    await session.GetJsonAsync(NormalizeNextUrl(nextUrl), cancellationToken, signFirst: true).ConfigureAwait(false),
+                    e => ZhihuJson.Comment(e, parser));
+            }
+
+            var resource = Resource(targetKind);
+            var id = Uri.EscapeDataString(targetId);
+            var seg = Uri.EscapeDataString(segmentId);
+            var order = Uri.EscapeDataString(string.IsNullOrWhiteSpace(orderBy) ? "score" : orderBy);
+            string[] endpoints =
+            [
+                $"https://www.zhihu.com/api/v4/comment_v5/{resource}/{id}/segment/root_comment?segment_id={seg}&order_by={order}&limit={limit}&offset=",
+                $"https://zhihu.com/api/v4/comment_v5/{resource}/{id}/segment/root_comment?segment_id={seg}&order_by={order}&limit={limit}&offset="
+            ];
+
+            ZhihuApiException? lastException = null;
+            foreach (var endpoint in endpoints)
+            {
+                try
+                {
+                    return ZhihuJson.Page(
+                        await session.GetJsonAsync(endpoint, cancellationToken, signFirst: true).ConfigureAwait(false),
+                        e => ZhihuJson.Comment(e, parser));
+                }
+                catch (ZhihuApiException ex) when (ShouldFallback(ex))
+                {
+                    lastException = ex;
+                }
+            }
+
+            if (lastException is not null)
+            {
+                if (lastException.Kind == ZhihuErrorKind.NotFound)
+                    return new(Array.Empty<ZhihuComment>(), true, null);
+                ExceptionDispatchInfo.Capture(lastException).Throw();
+            }
+
+            return new(Array.Empty<ZhihuComment>(), true, null);
+        }
+        catch (ZhihuApiException ex) when (ex.Kind == ZhihuErrorKind.NotFound)
+        {
+            return new(Array.Empty<ZhihuComment>(), true, null);
+        }
+    }
+
     public async Task<ZhihuPagedResult<ZhihuComment>> GetChildCommentsAsync(
         string rootCommentId,
         string? nextUrl = null,

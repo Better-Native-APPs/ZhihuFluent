@@ -132,6 +132,11 @@ public sealed class ZhihuHttpSession : IDisposable
     public async Task DeleteAsync(string url, CancellationToken cancellationToken = default) =>
         _ = await SendAsync(HttpMethod.Delete, url, null, null, null, cancellationToken).ConfigureAwait(false);
 
+    public async Task<JsonElement> DeleteJsonAsync(string url, object? payload, CancellationToken cancellationToken = default,
+        IReadOnlyDictionary<string, string>? headers = null, bool signFirst = false) =>
+        ParseJson(await SendAsync(HttpMethod.Delete, url, JsonSerializer.Serialize(payload),
+            "application/json", headers, cancellationToken, signFirst).ConfigureAwait(false));
+
     public async Task EnsureAnonymousCookiesAsync(CancellationToken cancellationToken = default)
     {
         if (GetCookie("d_c0").Length > 0)

@@ -62,6 +62,16 @@ public interface IZhihuContentService
     Task<bool> ThankAnswerAsync(string answerId, bool thank, CancellationToken cancellationToken = default);
     Task<bool> SetFollowQuestionAsync(string questionId, bool follow, CancellationToken cancellationToken = default);
     Task<bool> VoteGoodQuestionAsync(string questionId, bool good, CancellationToken cancellationToken = default);
+    Task<string?> SetSegmentReactionAsync(
+        ZhihuContentKind targetKind,
+        string targetId,
+        string paragraphId,
+        int startOffset,
+        int endOffset,
+        string content,
+        IReadOnlyList<string>? segmentIds,
+        bool like,
+        CancellationToken cancellationToken = default);
 }
 
 public interface IZhihuCommentService
@@ -69,6 +79,15 @@ public interface IZhihuCommentService
     Task<ZhihuPagedResult<ZhihuComment>> GetCommentsAsync(
         ZhihuContentKind targetKind,
         string targetId,
+        string? nextUrl = null,
+        int limit = 20,
+        string orderBy = "score",
+        CancellationToken cancellationToken = default);
+
+    Task<ZhihuPagedResult<ZhihuComment>> GetSegmentCommentsAsync(
+        ZhihuContentKind targetKind,
+        string targetId,
+        string segmentId,
         string? nextUrl = null,
         int limit = 20,
         string orderBy = "score",

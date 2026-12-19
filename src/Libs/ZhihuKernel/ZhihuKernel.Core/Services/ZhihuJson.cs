@@ -156,6 +156,98 @@ internal static class ZhihuJson
             isFollowing);
     }
 
+    internal static IReadOnlyList<ZhihuSegmentInfo>? SegmentInfos(JsonElement value)
+    {
+        var raw = value.Get("segment_infos");
+        if (raw.ValueKind != JsonValueKind.Array)
+            return null;
+
+        var infos = new List<ZhihuSegmentInfo>();
+        foreach (var entry in raw.Elements())
+        {
+            if (entry.ValueKind != JsonValueKind.Object)
+                continue;
+
+            var pid = First(entry.Text("pid"), entry.Text("paragraph_id")).Trim();
+            if (pid.Length == 0)
+                continue;
+
+            var text = entry.Text("text");
+            var marks = new List<ZhihuSegmentMark>();
+            foreach (var mark in entry.Get("marks").Elements())
+            {
+                if (mark.ValueKind != JsonValueKind.Object)
+                    continue;
+
+                var startIndex = mark.Number("start_index");
+                var endIndex = mark.Number("end_index");
+                var segInfo = mark.Get("seg_info");
+                var masterSegInfo = mark.Get("master_seg_info");
+
+                static JsonElement Pick(JsonElement primary, JsonElement fallback, string prop)
+                {
+                    var p = primary.Get(prop);
+                    return p.ValueKind is not (JsonValueKind.Undefined or JsonValueKind.Null) ? p : fallback.Get(prop);
+                }
+
+                var likeEl = Pick(segInfo, masterSegInfo, "like_count");
+                var likeCount = int.TryParse(likeEl.Text(), out var lc) ? lc : 0;
+
+                var commentEl = Pick(segInfo, masterSegInfo, "comment_count");
+                var commentCount = int.TryParse(commentEl.Text(), out var cc) ? cc : 0;
+
+                var isLikeEl = Pick(segInfo, masterSegInfo, "is_like");
+                var isLiked = isLikeEl.ValueKind == JsonValueKind.True || isLikeEl.Text() == "1";
+
+                var isSpanEl = Pick(segInfo, masterSegInfo, "is_span");
+                var isSpan = isSpanEl.ValueKind == JsonValueKind.True || isSpanEl.Text() == "1";
+
+                var segIdsEl = Pick(segInfo, masterSegInfo, "seg_ids");
+                if (segIdsEl.ValueKind is JsonValueKind.Undefined or JsonValueKind.Null)
+                    segIdsEl = Pick(segInfo, masterSegInfo, "seg_id");
+                var segIds = ParseSegmentIds(segIdsEl);
+
+                marks.Add(new ZhihuSegmentMark(startIndex, endIndex, likeCount, commentCount, isLiked, segIds, isSpan));
+            }
+
+            infos.Add(new ZhihuSegmentInfo(pid, text, marks));
+        }
+
+        return infos.Count == 0 ? null : infos;
+    }
+
+    private static IReadOnlyList<string> ParseSegmentIds(JsonElement element)
+    {
+        if (element.ValueKind == JsonValueKind.Array)
+        {
+            var ids = new List<string>();
+            foreach (var item in element.Elements())
+            {
+                var raw = item.Text();
+                if (string.IsNullOrWhiteSpace(raw))
+                    continue;
+                foreach (var part in raw.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+                {
+                    if (part.Length > 0 && !ids.Contains(part, StringComparer.Ordinal))
+                        ids.Add(part);
+                }
+            }
+            return ids;
+        }
+
+        if (element.ValueKind is JsonValueKind.String or JsonValueKind.Number)
+        {
+            var raw = element.Text();
+            if (string.IsNullOrWhiteSpace(raw))
+                return Array.Empty<string>();
+            return raw.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+                .Distinct(StringComparer.Ordinal)
+                .ToArray();
+        }
+
+        return Array.Empty<string>();
+    }
+
     internal static ZhihuAnswerDetail Answer(JsonElement value, IZhihuDocumentParser parser)
     {
         var question = value.Get("question");
@@ -164,7 +256,8 @@ internal static class ZhihuJson
         var isThanked = relationship.Flag("is_thanked") || value.Flag("is_thanked");
         return new(value.Text("id"), question.Text("id"), question.Text("title"), question.Number("answer_count"),
             User(value.Get("author")), html, parser.Parse(html), value.Number("voteup_count"), value.Number("comment_count"),
-            value.Time("created_time"), value.Time("updated_time"), Topics(value), Vote(value), IpInfo(value), isThanked);
+            value.Time("created_time"), value.Time("updated_time"), Topics(value), Vote(value), IpInfo(value), isThanked,
+            SegmentInfos(value));
     }
 
     internal static ZhihuArticleDetail Article(JsonElement value, IZhihuDocumentParser parser)
@@ -177,7 +270,7 @@ internal static class ZhihuJson
             value.Number("voteup_count"), value.Number("comment_count"),
             value.Get("created_time").ValueKind == JsonValueKind.Undefined ? value.Time("created") : value.Time("created_time"),
             value.Get("updated_time").ValueKind == JsonValueKind.Undefined ? value.Time("updated") : value.Time("updated_time"),
-            Topics(value), IpInfo(value), isLiked);
+            Topics(value), IpInfo(value), isLiked, SegmentInfos(value));
     }
 
     internal static ZhihuComment Comment(JsonElement value, IZhihuDocumentParser parser)

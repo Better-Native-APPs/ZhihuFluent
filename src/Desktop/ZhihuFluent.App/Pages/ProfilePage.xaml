@@ -7,7 +7,7 @@
                   HorizontalScrollBarVisibility="Disabled"
                   HorizontalContentAlignment="Stretch"
                   ViewChanged="ProfileScroll_ViewChanged">
-        <Grid MaxWidth="960" Padding="36,24,36,40" HorizontalAlignment="Stretch">
+        <Grid MaxWidth="1120" Padding="28,20,28,48" HorizontalAlignment="Stretch">
             <StackPanel Spacing="18">
                 <Border Style="{StaticResource FluentCardStyle}" Padding="24,20">
                     <Grid x:Name="ProfileHeader" ColumnSpacing="20" RowSpacing="16">

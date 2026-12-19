@@ -100,6 +100,10 @@ public sealed partial class QuestionPage : Page
 
     private async void OnLoaded(object sender, RoutedEventArgs args)
     {
+        if (!BackToTopShadow.Receivers.Contains(QuestionScroll))
+            BackToTopShadow.Receivers.Add(QuestionScroll);
+        if (!RefreshFabShadow.Receivers.Contains(QuestionScroll))
+            RefreshFabShadow.Receivers.Add(QuestionScroll);
         if (_pendingReload || !_hasLoadedOnce)
         {
             _pendingReload = false;
@@ -143,6 +147,7 @@ public sealed partial class QuestionPage : Page
         InitialBusy.IsActive = true;
         InitialBusy.Visibility = Visibility.Visible;
         QuestionScroll.ChangeView(null, 0, null, disableAnimation: true);
+        BackToTopButton.Visibility = Visibility.Collapsed;
         QuestionHeaderCard.ContextFlyout = BuildQuestionHeaderFlyout();
 
         try
@@ -839,8 +844,12 @@ public sealed partial class QuestionPage : Page
         RenderQuestionDetailBody();
     }
 
+    private void BackToTop_Click(object sender, RoutedEventArgs args) =>
+        QuestionScroll.ChangeView(null, 0, null, disableAnimation: false);
+
     private async void QuestionScroll_ViewChanged(object sender, ScrollViewerViewChangedEventArgs args)
     {
+        BackToTopButton.Visibility = QuestionScroll.VerticalOffset > 320 ? Visibility.Visible : Visibility.Collapsed;
         if (QuestionScroll.ScrollableHeight > 0 &&
             QuestionScroll.VerticalOffset >= QuestionScroll.ScrollableHeight - 400 &&
             !_loading && !_isEnd && !_failed)

@@ -87,6 +87,20 @@ public sealed record ZhihuQuestionDetail(
     int CommentCount = 0,
     bool IsFollowing = false);
 
+public sealed record ZhihuSegmentMark(
+    int StartIndex,
+    int EndIndex,
+    int LikeCount,
+    int CommentCount,
+    bool IsLiked,
+    IReadOnlyList<string> SegmentIds,
+    bool IsSpan = false);
+
+public sealed record ZhihuSegmentInfo(
+    string Pid,
+    string Text,
+    IReadOnlyList<ZhihuSegmentMark> Marks);
+
 public sealed record ZhihuAnswerDetail(
     string Id,
     string QuestionId,
@@ -102,7 +116,8 @@ public sealed record ZhihuAnswerDetail(
     IReadOnlyList<string> Topics,
     ZhihuVoteType UserVote = ZhihuVoteType.Neutral,
     string? IpInfo = null,
-    bool IsThanked = false);
+    bool IsThanked = false,
+    IReadOnlyList<ZhihuSegmentInfo>? SegmentInfos = null);
 
 public sealed record ZhihuArticleDetail(
     string Id,
@@ -116,7 +131,8 @@ public sealed record ZhihuArticleDetail(
     DateTimeOffset UpdatedTime,
     IReadOnlyList<string> Topics,
     string? IpInfo = null,
-    bool IsLiked = false);
+    bool IsLiked = false,
+    IReadOnlyList<ZhihuSegmentInfo>? SegmentInfos = null);
 
 public sealed record ZhihuComment(
     string Id,
@@ -168,3 +184,80 @@ public sealed record QrPollResult(
     ZhihuSessionCookies? Cookies = null,
     ZhihuUser? User = null,
     string? RedirectUrl = null);
+
+public enum ZhihuCalloutKind
+{
+    Note,
+    Tip,
+    Important,
+    Warning,
+    Caution
+}
+
+public enum ZhihuTableAlignment
+{
+    Default,
+    Left,
+    Center,
+    Right
+}
+
+public sealed record CalloutBlock(
+    ZhihuCalloutKind Kind,
+    string? Title,
+    IReadOnlyList<ZhihuBlock> Blocks) : ZhihuBlock;
+
+public sealed record TaskListItem(
+    bool? IsChecked,
+    IReadOnlyList<ZhihuBlock> Blocks,
+    int IndentLevel = 0);
+
+public sealed record TaskListBlock(
+    IReadOnlyList<TaskListItem> Items) : ZhihuBlock;
+
+public sealed record OrderedListBlock(
+    int StartNumber,
+    IReadOnlyList<IReadOnlyList<ZhihuBlock>> Items) : ZhihuBlock;
+
+public sealed record RichTableCell(
+    IReadOnlyList<ZhihuInline> Inlines,
+    string PlainText);
+
+public sealed record RichTableBlock(
+    IReadOnlyList<IReadOnlyList<RichTableCell>> Headers,
+    IReadOnlyList<IReadOnlyList<RichTableCell>> Rows,
+    IReadOnlyList<ZhihuTableAlignment> Alignments) : ZhihuBlock;
+
+public sealed record FootnoteEntry(
+    string Id,
+    string Label,
+    IReadOnlyList<ZhihuInline> Inlines,
+    string? Url = null);
+
+public sealed record FootnotesBlock(
+    IReadOnlyList<FootnoteEntry> Entries) : ZhihuBlock;
+
+public sealed record DetailsBlock(
+    IReadOnlyList<ZhihuInline> Summary,
+    IReadOnlyList<ZhihuBlock> Blocks,
+    bool IsOpen = false) : ZhihuBlock;
+
+public sealed record HighlightInline(IReadOnlyList<ZhihuInline> Children) : ZhihuInline;
+
+public sealed record SuperscriptInline(IReadOnlyList<ZhihuInline> Children) : ZhihuInline;
+
+public sealed record SubscriptInline(IReadOnlyList<ZhihuInline> Children) : ZhihuInline;
+
+public sealed record UnderlineInline(IReadOnlyList<ZhihuInline> Children) : ZhihuInline;
+
+public sealed record KeyboardInline(string Key) : ZhihuInline;
+
+public sealed record FootnoteRefInline(
+    string Id,
+    string Label,
+    string? CitationText = null,
+    string? Url = null) : ZhihuInline;
+
+public sealed record ImageInline(
+    string Url,
+    string? Alt = null) : ZhihuInline;

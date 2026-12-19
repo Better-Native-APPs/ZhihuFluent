@@ -33,6 +33,9 @@ public sealed partial class FeedPage : Page
     private readonly List<(TextBlock Title, TextBlock? Excerpt)> _cardTextBlocks = [];
     private FeedNavigationRequest _request = new("recommend");
     private CancellationTokenSource? _feedCancellation;
+    private CancellationTokenSource? _sidebarHotCancellation;
+    private IReadOnlyList<ZhihuHotItem>? _cachedHotItems;
+    private bool _sidebarHotLoading;
     private string? _nextUrl;
     private string? _collectionId;
     private int _offset;
@@ -66,6 +69,8 @@ public sealed partial class FeedPage : Page
         if (args.NavigationMode == NavigationMode.Back)
         {
             UpdateBookmarkButtons();
+            UpdateSidebarBookmarks();
+            UpdateFeedLayout();
             return;
         }
         var incoming = args.Parameter as FeedNavigationRequest ?? new FeedNavigationRequest("recommend");
@@ -73,12 +78,18 @@ public sealed partial class FeedPage : Page
         {
             _request = incoming;
             _collectionId = null;
-            if (IsLoaded) _ = LoadFeedAsync(reset: true);
+            if (IsLoaded)
+            {
+                UpdateFeedLayout();
+                _ = LoadFeedAsync(reset: true);
+            }
             else _pendingReload = true;
         }
         else
         {
             UpdateBookmarkButtons();
+            UpdateSidebarBookmarks();
+            UpdateFeedLayout();
         }
     }
 
@@ -115,7 +126,13 @@ public sealed partial class FeedPage : Page
             _settings.Changed += OnSettingsChanged;
             _settingsSubscribed = true;
         }
+        if (!BackToTopShadow.Receivers.Contains(FeedWorkspaceGrid))
+            BackToTopShadow.Receivers.Add(FeedWorkspaceGrid);
+        if (!RefreshFabShadow.Receivers.Contains(FeedWorkspaceGrid))
+            RefreshFabShadow.Receivers.Add(FeedWorkspaceGrid);
         ApplyAllFeedCardTypography();
+        UpdateSidebarBookmarks();
+        UpdateFeedLayout();
         if (_pendingReload || !_hasLoadedOnce)
         {
             _pendingReload = false;
@@ -130,6 +147,9 @@ public sealed partial class FeedPage : Page
             _settings.Changed -= OnSettingsChanged;
             _settingsSubscribed = false;
         }
+        _sidebarHotCancellation?.Cancel();
+        _sidebarHotCancellation?.Dispose();
+        _sidebarHotCancellation = null;
     }
 
     private void OnSettingsChanged(object? sender, EventArgs args) => DispatcherQueue.TryEnqueue(ApplyAllFeedCardTypography);
@@ -175,9 +195,11 @@ public sealed partial class FeedPage : Page
             _feedIsEnd = false;
             _feedFailed = false;
             FeedScroll.ChangeView(null, 0, null, disableAnimation: true);
+            BackToTopButton.Visibility = Visibility.Collapsed;
             HideNotice();
             EmptyFeed.Visibility = Visibility.Collapsed;
             CollectionPicker.Visibility = Visibility.Collapsed;
+            UpdateFeedLayout();
         }
         _feedCancellation ??= new CancellationTokenSource();
         var token = _feedCancellation.Token;
@@ -205,6 +227,8 @@ public sealed partial class FeedPage : Page
             {
                 case "hot":
                     var hot = await _client.Hot.GetHotListAsync(cancellationToken: token);
+                    _cachedHotItems = hot;
+                    RenderSidebarHotItems(hot);
                     items = hot.Select(x => CreateHotItem(x)).ToArray();
                     isEnd = true;
                     break;
@@ -610,6 +634,7 @@ public sealed partial class FeedPage : Page
         {
             var added = _bookmarks.Toggle(item);
             UpdateBookmarkButtons();
+            UpdateSidebarBookmarks();
             App.Current.MainWindow?.ShowNotice(
                 added ? "已加入本地收藏" : "已取消本地收藏",
                 added ? "可在左侧“收藏夹 · 本地阅读收藏”中随时回顾。" : "已从本地阅读收藏移除。");
@@ -840,8 +865,207 @@ public sealed partial class FeedPage : Page
         catch (Exception) { }
     }
 
+    private void UpdateFeedLayout()
+    {
+        var width = ActualWidth;
+        var showSidebar = width >= 1180 && !string.Equals(_request.Kind, "hot", StringComparison.Ordinal);
+        if (showSidebar)
+        {
+            FeedSidebarCol.Width = new GridLength(358);
+            FeedSidebarScroll.Visibility = Visibility.Visible;
+            FeedMainHost.Padding = new Thickness(28, 16, 10, 80);
+            FeedMainColumn.MaxWidth = 940;
+            UpdateSidebarBookmarks();
+            _ = EnsureSidebarHotLoadedAsync();
+        }
+        else
+        {
+            FeedSidebarCol.Width = new GridLength(0);
+            FeedSidebarScroll.Visibility = Visibility.Collapsed;
+            var compact = width > 0 && width < 700;
+            FeedMainHost.Padding = compact ? new Thickness(16, 12, 16, 80) : new Thickness(28, 16, 28, 80);
+            FeedMainColumn.MaxWidth = 1080;
+        }
+    }
+
+    private async Task EnsureSidebarHotLoadedAsync()
+    {
+        if (_cachedHotItems is { Count: > 0 })
+        {
+            if (SidebarHotList.Children.Count == 0) RenderSidebarHotItems(_cachedHotItems);
+            return;
+        }
+        if (_sidebarHotLoading) return;
+        _sidebarHotLoading = true;
+        _sidebarHotCancellation?.Cancel();
+        _sidebarHotCancellation?.Dispose();
+        _sidebarHotCancellation = new CancellationTokenSource();
+        var token = _sidebarHotCancellation.Token;
+        SidebarHotEmpty.Visibility = Visibility.Collapsed;
+        SidebarHotBusy.IsActive = true;
+        SidebarHotBusy.Visibility = Visibility.Visible;
+        try
+        {
+            var hot = await _client.Hot.GetHotListAsync(cancellationToken: token);
+            token.ThrowIfCancellationRequested();
+            _cachedHotItems = hot;
+            RenderSidebarHotItems(hot);
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested) { }
+        catch (Exception)
+        {
+            if (!token.IsCancellationRequested)
+                SidebarHotEmpty.Visibility = Visibility.Visible;
+        }
+        finally
+        {
+            if (!token.IsCancellationRequested)
+            {
+                _sidebarHotLoading = false;
+                SidebarHotBusy.IsActive = false;
+                SidebarHotBusy.Visibility = Visibility.Collapsed;
+            }
+        }
+    }
+
+    private void RenderSidebarHotItems(IReadOnlyList<ZhihuHotItem> items)
+    {
+        SidebarHotList.Children.Clear();
+        var top = items.Take(10).ToArray();
+        SidebarHotEmpty.Visibility = top.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
+        for (var i = 0; i < top.Length; i++)
+        {
+            var hot = top[i];
+            var rank = hot.Rank > 0 ? hot.Rank : i + 1;
+            var rankColor = rank switch
+            {
+                1 => Windows.UI.Color.FromArgb(255, 255, 90, 31),
+                2 => Windows.UI.Color.FromArgb(255, 255, 138, 0),
+                3 => Windows.UI.Color.FromArgb(255, 245, 180, 0),
+                _ => (Windows.UI.Color?)null
+            };
+
+            var row = new Grid { ColumnSpacing = 10 };
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(22) });
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+
+            var badge = new Border
+            {
+                Width = 20,
+                Height = 20,
+                CornerRadius = new CornerRadius(5),
+                VerticalAlignment = VerticalAlignment.Top,
+                Margin = new Thickness(0, 2, 0, 0),
+                Background = rankColor is { } bg
+                    ? new SolidColorBrush(Windows.UI.Color.FromArgb(30, bg.R, bg.G, bg.B))
+                    : ResourceBrush("SubtleFillColorSecondaryBrush"),
+                Child = new TextBlock
+                {
+                    Text = rank.ToString(),
+                    FontSize = 11,
+                    FontWeight = FontWeights.Bold,
+                    HorizontalAlignment = HorizontalAlignment.Center,
+                    VerticalAlignment = VerticalAlignment.Center,
+                    Foreground = rankColor is { } fg
+                        ? new SolidColorBrush(fg)
+                        : ResourceBrush("TextFillColorTertiaryBrush")
+                }
+            };
+            row.Children.Add(badge);
+
+            var textCol = new StackPanel { Spacing = 2 };
+            textCol.Children.Add(new TextBlock
+            {
+                Text = hot.Title,
+                FontSize = 13,
+                LineHeight = 19,
+                MaxLines = 2,
+                TextWrapping = TextWrapping.Wrap,
+                TextTrimming = TextTrimming.CharacterEllipsis
+            });
+            if (!string.IsNullOrWhiteSpace(hot.DetailText))
+            {
+                textCol.Children.Add(new TextBlock
+                {
+                    Text = hot.DetailText,
+                    FontSize = 11,
+                    Foreground = ResourceBrush("TextFillColorTertiaryBrush"),
+                    MaxLines = 1,
+                    TextTrimming = TextTrimming.CharacterEllipsis
+                });
+            }
+            Grid.SetColumn(textCol, 1);
+            row.Children.Add(textCol);
+
+            var itemBtn = new Button
+            {
+                Style = ResourceStyle("FluentSubtleButtonStyle"),
+                Padding = new Thickness(6, 7, 6, 7),
+                CornerRadius = new CornerRadius(6),
+                HorizontalAlignment = HorizontalAlignment.Stretch,
+                HorizontalContentAlignment = HorizontalAlignment.Stretch,
+                Content = row
+            };
+            AutomationProperties.SetName(itemBtn, $"热榜第 {rank} 名：{hot.Title}");
+            var captured = hot;
+            itemBtn.Click += (_, _) =>
+            {
+                var qId = string.IsNullOrWhiteSpace(captured.QuestionId) ? captured.Id : captured.QuestionId;
+                App.Current.MainWindow?.NavigateToQuestion(new QuestionNavigationRequest(qId, captured.Title));
+            };
+            SidebarHotList.Children.Add(itemBtn);
+        }
+    }
+
+    private void UpdateSidebarBookmarks()
+    {
+        var saved = _bookmarks.Items;
+        SidebarBookmarksList.Children.Clear();
+        if (saved.Count == 0)
+        {
+            SidebarBookmarksCard.Visibility = Visibility.Collapsed;
+            return;
+        }
+        SidebarBookmarksTitle.Text = $"本地收藏 ({saved.Count})";
+        foreach (var item in saved.Take(4))
+        {
+            var captured = item;
+            var btn = new Button
+            {
+                Style = ResourceStyle("FluentSubtleButtonStyle"),
+                Padding = new Thickness(6, 6, 6, 6),
+                CornerRadius = new CornerRadius(6),
+                HorizontalAlignment = HorizontalAlignment.Stretch,
+                HorizontalContentAlignment = HorizontalAlignment.Left,
+                Content = new TextBlock
+                {
+                    Text = captured.Title,
+                    FontSize = 13,
+                    LineHeight = 19,
+                    MaxLines = 2,
+                    TextWrapping = TextWrapping.Wrap,
+                    TextTrimming = TextTrimming.CharacterEllipsis
+                }
+            };
+            AutomationProperties.SetName(btn, $"打开收藏：{captured.Title}");
+            btn.Click += (_, _) => NavigateToItem(captured);
+            SidebarBookmarksList.Children.Add(btn);
+        }
+        SidebarBookmarksCard.Visibility = Visibility.Visible;
+    }
+
+    private void SidebarViewAllHot_Click(object sender, RoutedEventArgs args) =>
+        App.Current.MainWindow?.SelectNavTag("hot");
+
+    private void SidebarViewCollections_Click(object sender, RoutedEventArgs args) =>
+        App.Current.MainWindow?.SelectNavTag("collections");
+
+    private void BackToTop_Click(object sender, RoutedEventArgs args) =>
+        FeedScroll.ChangeView(null, 0, null, disableAnimation: false);
+
     private void FeedRoot_SizeChanged(object sender, SizeChangedEventArgs args)
     {
+        UpdateFeedLayout();
         if (CommentsOverlay.Visibility == Visibility.Visible) UpdateCommentsSheetLayout();
     }
 
@@ -862,6 +1086,7 @@ public sealed partial class FeedPage : Page
 
     private async void FeedScroll_ViewChanged(object sender, ScrollViewerViewChangedEventArgs args)
     {
+        BackToTopButton.Visibility = FeedScroll.VerticalOffset > 320 ? Visibility.Visible : Visibility.Collapsed;
         if (FeedScroll.ScrollableHeight > 0 &&
             FeedScroll.VerticalOffset >= FeedScroll.ScrollableHeight - 400 &&
             !_feedLoading && !_feedIsEnd && !_feedFailed)

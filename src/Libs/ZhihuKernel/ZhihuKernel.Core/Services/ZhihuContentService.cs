@@ -8,7 +8,7 @@ namespace ZhihuKernel.Core.Services;
 public sealed class ZhihuContentService(ZhihuHttpSession session, IZhihuDocumentParser parser) : IZhihuContentService
 {
     private const string AnswerInclude =
-        "content,voteup_count,comment_count,thanks_count,created_time,updated_time,ip_info," +
+        "content,voteup_count,comment_count,thanks_count,created_time,updated_time,ip_info,segment_infos," +
         "author,author.follower_count,author.answer_count,author.articles_count," +
         "question,question.answer_count,question.follower_count," +
         "relationship.voting,relationship.is_thanked,relationship.is_nothelp";
@@ -37,14 +37,15 @@ public sealed class ZhihuContentService(ZhihuHttpSession session, IZhihuDocument
 
     public async Task<ZhihuArticleDetail> GetArticleAsync(string articleId, CancellationToken cancellationToken = default)
     {
+        var escapedId = Uri.EscapeDataString(articleId);
         try
         {
-            return ZhihuJson.Article(await session.GetJsonAsync($"/api/v4/articles/{Uri.EscapeDataString(articleId)}",
+            return ZhihuJson.Article(await session.GetJsonAsync($"/api/v4/articles/{escapedId}?include=segment_infos",
                 cancellationToken).ConfigureAwait(false), parser);
         }
         catch (ZhihuApiException ex) when (ex.HttpStatusCode is 401 or 403 or 404)
         {
-            return ZhihuJson.Article(await session.GetJsonAsync($"https://zhuanlan.zhihu.com/api/articles/{Uri.EscapeDataString(articleId)}",
+            return ZhihuJson.Article(await session.GetJsonAsync($"https://zhuanlan.zhihu.com/api/articles/{escapedId}?include=segment_infos",
                 cancellationToken).ConfigureAwait(false), parser);
         }
     }
@@ -110,5 +111,49 @@ public sealed class ZhihuContentService(ZhihuHttpSession session, IZhihuDocument
         else
             await session.DeleteAsync(url, cancellationToken).ConfigureAwait(false);
         return true;
+    }
+
+    public async Task<string?> SetSegmentReactionAsync(
+        ZhihuContentKind targetKind,
+        string targetId,
+        string paragraphId,
+        int startOffset,
+        int endOffset,
+        string content,
+        IReadOnlyList<string>? segmentIds,
+        bool like,
+        CancellationToken cancellationToken = default)
+    {
+        var resource = targetKind switch
+        {
+            ZhihuContentKind.Answer => "answers",
+            ZhihuContentKind.Article => "articles",
+            _ => throw new ArgumentOutOfRangeException(nameof(targetKind), targetKind, "Segment reactions only support answers and articles.")
+        };
+        var url = $"https://www.zhihu.com/api/v4/reaction/{resource}/{Uri.EscapeDataString(targetId)}/segment_reaction";
+        var joinedSegIds = segmentIds is null
+            ? ""
+            : string.Join(",", segmentIds.Where(id => !string.IsNullOrWhiteSpace(id)).Select(id => id.Trim()));
+
+        if (like)
+        {
+            var position = new
+            {
+                start = new { paragraph_id = paragraphId, offset = startOffset },
+                end = new { paragraph_id = paragraphId, offset = endOffset }
+            };
+            object body = string.IsNullOrEmpty(joinedSegIds)
+                ? new { content, position }
+                : new { seg_id = joinedSegIds, content, position };
+            var result = await session.PostJsonAsync(url, body, cancellationToken).ConfigureAwait(false);
+            return ZhihuJson.Optional(ZhihuJson.First(
+                result.Get("payload").Text("segId"),
+                result.Get("payload").Text("seg_id"),
+                result.Text("segId"),
+                result.Text("seg_id")));
+        }
+
+        await session.DeleteJsonAsync(url, new { seg_ids = joinedSegIds }, cancellationToken).ConfigureAwait(false);
+        return null;
     }
 }

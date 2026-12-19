@@ -1,5 +1,6 @@
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
 using ZhihuFluent.App.Rendering;
@@ -19,15 +20,26 @@ public sealed partial class CommentsPaneControl : UserControl
     private CancellationTokenSource? _request;
     private ZhihuContentKind _kind;
     private string _targetId = "";
+    private string? _segmentId;
+    private Action? _onBackToAll;
     private string _orderBy = "score";
     private string? _nextUrl;
     private bool _busy;
     private bool _isEnd;
     private bool _loadFailed;
     private bool _suppressSortChange;
+    private bool _isEmbeddedSidebar;
     private int _totalCount;
     private readonly HashSet<string> _ids = new(StringComparer.Ordinal);
     public event EventHandler? CloseRequested;
+
+    public bool IsShowingSegmentComments => !string.IsNullOrEmpty(_segmentId);
+
+    public bool IsEmbeddedSidebar
+    {
+        get => _isEmbeddedSidebar;
+        set => SetEmbeddedMode(value);
+    }
 
     public CommentsPaneControl()
     {
@@ -39,7 +51,58 @@ public sealed partial class CommentsPaneControl : UserControl
     }
 
     public void SetSheetMode(bool isBottomSheet) =>
-        DragHandle.Visibility = isBottomSheet ? Visibility.Visible : Visibility.Collapsed;
+        DragHandle.Visibility = !_isEmbeddedSidebar && isBottomSheet ? Visibility.Visible : Visibility.Collapsed;
+
+    public void SetEmbeddedMode(bool embedded)
+    {
+        _isEmbeddedSidebar = embedded;
+        if (embedded) DragHandle.Visibility = Visibility.Collapsed;
+        HeaderGrid.Padding = embedded ? new Thickness(16, 12, 12, 10) : new Thickness(20, 14, 14, 10);
+        SegmentQuoteBanner.Margin = embedded ? new Thickness(16, 8, 16, 2) : new Thickness(20, 10, 20, 2);
+        CommentNoticeHost.Padding = embedded ? new Thickness(16, 8, 16, 0) : new Thickness(20, 10, 20, 0);
+        CommentsListPanel.Padding = embedded ? new Thickness(16, 12, 16, 20) : new Thickness(20, 16, 24, 24);
+        HeaderTitleText.FontSize = embedded ? 16 : 20;
+        HeaderTitleText.FontWeight = FontWeights.SemiBold;
+        CloseButtonIcon.Symbol = embedded ? FluentSymbol.PanelRightContract : FluentSymbol.Dismiss;
+        ToolTipService.SetToolTip(CloseButton, embedded ? "收起评论栏" : "关闭 (Esc)");
+        AutomationProperties.SetName(CloseButton, embedded ? "收起评论栏" : "关闭评论");
+        UpdateCountLabel();
+    }
+
+    public void SetContextSubtitle(string? subtitle)
+    {
+        TargetSubtitleText.Text = subtitle ?? "";
+        TargetSubtitleText.Visibility = string.IsNullOrWhiteSpace(subtitle) ? Visibility.Collapsed : Visibility.Visible;
+    }
+
+    public bool IsDisplayingTarget(ZhihuContentKind kind, string targetId) =>
+        _kind == kind &&
+        string.Equals(_targetId, targetId, StringComparison.Ordinal) &&
+        string.IsNullOrEmpty(_segmentId) &&
+        !_loadFailed;
+
+    public void Clear()
+    {
+        Cancel();
+        _targetId = "";
+        _segmentId = null;
+        _onBackToAll = null;
+        _totalCount = 0;
+        _nextUrl = null;
+        _isEnd = false;
+        _loadFailed = false;
+        _ids.Clear();
+        CommentItems.Children.Clear();
+        HideNotice();
+        SegmentQuoteText.Text = "";
+        SegmentQuoteBanner.Visibility = Visibility.Collapsed;
+        EmptyText.Text = "暂无评论";
+        EmptyText.Visibility = Visibility.Collapsed;
+        CommentsEndCaption.Visibility = Visibility.Collapsed;
+        RetryButton.Visibility = Visibility.Collapsed;
+        SetContextSubtitle(null);
+        UpdateCountLabel();
+    }
 
     public void FocusCloseButton() => CloseButton.Focus(FocusState.Programmatic);
 
@@ -47,11 +110,40 @@ public sealed partial class CommentsPaneControl : UserControl
     {
         _kind = kind;
         _targetId = targetId;
+        _segmentId = null;
+        _onBackToAll = null;
+        SegmentQuoteText.Text = "";
+        SegmentQuoteBanner.Visibility = Visibility.Collapsed;
+        EmptyText.Text = "暂无评论";
         _totalCount = Math.Max(0, totalCount);
         _orderBy = "score";
         _suppressSortChange = true;
         SortBar.SelectedItem = SortScoreItem;
         _suppressSortChange = false;
+        await ReloadAsync();
+    }
+
+    public async Task LoadSegmentAsync(
+        ZhihuContentKind targetKind,
+        string targetId,
+        string segmentId,
+        string quotedText,
+        int expectedCount = 0,
+        Action? onBackToAll = null)
+    {
+        _kind = targetKind;
+        _targetId = targetId;
+        _segmentId = segmentId;
+        _onBackToAll = onBackToAll;
+        _totalCount = Math.Max(0, expectedCount);
+        _orderBy = "score";
+        _suppressSortChange = true;
+        SortBar.SelectedItem = SortScoreItem;
+        _suppressSortChange = false;
+        var cleanQuote = string.IsNullOrWhiteSpace(quotedText) ? "划线内容" : quotedText.Trim();
+        SegmentQuoteText.Text = $"「{cleanQuote}」";
+        SegmentQuoteBanner.Visibility = Visibility.Visible;
+        EmptyText.Text = "暂无划线评论";
         await ReloadAsync();
     }
 
@@ -99,7 +191,9 @@ public sealed partial class CommentsPaneControl : UserControl
         MoreBusy.Visibility = initial ? Visibility.Collapsed : Visibility.Visible;
         try
         {
-            var page = await _comments.GetCommentsAsync(_kind, _targetId, _nextUrl, limit: 20, orderBy: _orderBy, cancellationToken: token);
+            var page = !string.IsNullOrEmpty(_segmentId)
+                ? await _comments.GetSegmentCommentsAsync(_kind, _targetId, _segmentId, _nextUrl, limit: 20, orderBy: _orderBy, cancellationToken: token)
+                : await _comments.GetCommentsAsync(_kind, _targetId, _nextUrl, limit: 20, orderBy: _orderBy, cancellationToken: token);
             token.ThrowIfCancellationRequested();
             foreach (var comment in page.Items)
             {
@@ -337,7 +431,8 @@ public sealed partial class CommentsPaneControl : UserControl
         return row;
     }
 
-    private void UpdateCountLabel() => CommentCountText.Text = $"共 {_totalCount:N0} 条";
+    private void UpdateCountLabel() =>
+        CommentCountText.Text = _isEmbeddedSidebar ? FormatCount(_totalCount) : $"共 {_totalCount:N0} 条";
 
     private static string FormatTime(DateTimeOffset time)
     {
@@ -382,6 +477,25 @@ public sealed partial class CommentsPaneControl : UserControl
             !_busy && !_isEnd && !_loadFailed && _request is not null)
         {
             await LoadMoreAsync(_request.Token);
+        }
+    }
+
+    private async void BackToAllComments_Click(object sender, RoutedEventArgs args)
+    {
+        var callback = _onBackToAll;
+        _segmentId = null;
+        _onBackToAll = null;
+        SegmentQuoteText.Text = "";
+        SegmentQuoteBanner.Visibility = Visibility.Collapsed;
+        EmptyText.Text = "暂无评论";
+        if (callback is not null)
+        {
+            callback();
+        }
+        else if (!string.IsNullOrWhiteSpace(_targetId))
+        {
+            _totalCount = 0;
+            await ReloadAsync();
         }
     }
 
