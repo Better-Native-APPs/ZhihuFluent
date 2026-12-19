@@ -30,8 +30,10 @@ internal sealed class TestHttpHandler(CookieContainer cookies, params HttpRespon
 
     protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
     {
+        var headers = request.Headers.ToDictionary(h => h.Key, h => string.Join(",", h.Value), StringComparer.OrdinalIgnoreCase);
+        headers["Cookie"] = cookies.GetCookieHeader(request.RequestUri!);
         Requests.Add(new TestHttpRequest(request.Method, request.RequestUri!,
-            request.Headers.ToDictionary(h => h.Key, h => string.Join(",", h.Value), StringComparer.OrdinalIgnoreCase),
+            headers,
             request.Content is null ? null : await request.Content.ReadAsStringAsync(cancellationToken),
             request.Content?.Headers.ContentType?.MediaType));
         var response = _responses.Dequeue();

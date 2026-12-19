@@ -3,6 +3,7 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
 using ZhihuFluent.App.Services;
+using ZhihuKernel.Abstractions;
 using ZhihuKernel.Abstractions.Models;
 using ZhihuKernel.Abstractions.Services;
 
@@ -10,7 +11,6 @@ namespace ZhihuFluent.App.Pages;
 
 public sealed partial class NotificationsPage : Page
 {
-    private readonly IZhihuAuthService _auth;
     private readonly IZhihuNotificationService _notifications;
     private CancellationTokenSource? _lifetime;
     private bool _busy;
@@ -20,7 +20,6 @@ public sealed partial class NotificationsPage : Page
     public NotificationsPage()
     {
         InitializeComponent();
-        _auth = App.Services.GetRequiredService<IZhihuAuthService>();
         _notifications = App.Services.GetRequiredService<IZhihuNotificationService>();
         Loaded += OnLoaded;
         Unloaded += OnUnloaded;
@@ -29,30 +28,18 @@ public sealed partial class NotificationsPage : Page
     private async void OnLoaded(object sender, RoutedEventArgs args)
     {
         _lifetime = new CancellationTokenSource();
-        _auth.AuthStateChanged += OnAuthChanged;
         await LoadAsync(reset: true);
     }
 
     private void OnUnloaded(object sender, RoutedEventArgs args)
     {
-        _auth.AuthStateChanged -= OnAuthChanged;
         _lifetime?.Cancel();
         _lifetime?.Dispose();
     }
 
-    private void OnAuthChanged(object? sender, ZhihuUser? user) =>
-        DispatcherQueue.TryEnqueue(async () => await LoadAsync(reset: true));
-
     private async Task LoadAsync(bool reset)
     {
         if (_busy || _lifetime is null || _lifetime.IsCancellationRequested) return;
-        LoginPrompt.IsOpen = !_auth.IsAuthenticated;
-        if (!_auth.IsAuthenticated)
-        {
-            NotificationItems.Children.Clear();
-            MoreButton.Visibility = Visibility.Collapsed;
-            return;
-        }
         _busy = true;
         Busy.IsActive = true;
         MoreButton.IsEnabled = false;
@@ -65,6 +52,7 @@ public sealed partial class NotificationsPage : Page
                 _ids.Clear();
                 NotificationItems.Children.Clear();
                 Notice.IsOpen = false;
+                SignInButton.Visibility = Visibility.Collapsed;
             }
             var page = await _notifications.GetRecentNotificationsAsync(_offset, 20, token);
             token.ThrowIfCancellationRequested();
@@ -107,17 +95,22 @@ public sealed partial class NotificationsPage : Page
             EmptyText.Visibility = _ids.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested) { }
+        catch (ZhihuApiException ex) when (ex.Kind is ZhihuErrorKind.Unauthorized or ZhihuErrorKind.RiskControlChallenge)
+        {
+            if (!token.IsCancellationRequested)
+            {
+                ShowError(ex.Message);
+                SignInButton.Visibility = Visibility.Visible;
+            }
+        }
         catch (Exception ex) { ShowError(ex.Message); }
         finally { _busy = false; Busy.IsActive = false; MoreButton.IsEnabled = true; }
     }
 
     private async void Refresh_Click(object sender, RoutedEventArgs args) => await LoadAsync(reset: true);
     private async void More_Click(object sender, RoutedEventArgs args) => await LoadAsync(reset: false);
-    private async void Login_Click(object sender, RoutedEventArgs args)
-    {
-        try { if (App.Current.MainWindow is { } window) await window.ShowLoginAsync(); }
-        catch (Exception ex) { ShowError(ex.Message); }
-    }
+    private void SignIn_Click(object sender, RoutedEventArgs args) =>
+        App.Current.SwitchToStartup(clearWebCookies: true, notice: "会话需要重新验证，请重新登录。");
     private void TestNotification_Click(object sender, RoutedEventArgs args) =>
         App.Services.GetRequiredService<WindowsNotificationService>().SendTestNotification();
     private void ShowError(string message)

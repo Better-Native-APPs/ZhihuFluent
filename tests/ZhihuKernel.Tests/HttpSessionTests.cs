@@ -20,7 +20,7 @@ public sealed class HttpSessionTests
         var handler = new RecordingHandler(
             Response(403, """{"error":{"code":10003,"message":"请求参数异常"}}"""), Response(200, """{"id":"1"}"""));
         using var session = new ZhihuHttpSession(new CookieContainer(), new ZhihuZse96Signer(), handler);
-        session.ApplyCookies(new ZhihuSessionCookies("session", "device", "csrf"));
+        session.ApplyCookies(new ZhihuSessionCookies("", "device", "csrf"));
         var result = await session.GetJsonAsync("/api/v4/me");
         Assert.Equal("1", result.GetProperty("id").GetString());
         Assert.Equal(2, handler.Requests.Count);
@@ -34,6 +34,34 @@ public sealed class HttpSessionTests
         Assert.Equal("?0", handler.Requests[0].Headers["sec-ch-ua-mobile"]);
         Assert.Equal("\"Windows\"", handler.Requests[0].Headers["sec-ch-ua-platform"]);
         Assert.Equal("zh-CN,zh;q=0.9,en;q=0.8", handler.Requests[0].Headers["Accept-Language"].Replace(" ", ""));
+    }
+
+    [Theory]
+    [InlineData("/api/v4/answers/1")]
+    [InlineData("/api/v4/recommend_feeds")]
+    [InlineData("/api/v4/search_v3")]
+    public async Task AuthenticatedWebGetSignsTheFirstAttempt(string url)
+    {
+        var handler = new RecordingHandler(Response(200, "{}"));
+        using var session = new ZhihuHttpSession(new CookieContainer(), new ZhihuZse96Signer(), handler);
+        session.ApplyCookies(new ZhihuSessionCookies("session", "device", "csrf"));
+        await session.GetJsonAsync(url);
+        var request = Assert.Single(handler.Requests);
+        Assert.Equal(ZhihuZse96Signer.Zse93, request.Headers["x-zse-93"]);
+        Assert.Equal(new ZhihuZse96Signer().SignUrl(url, "device"), request.Headers["x-zse-96"]);
+        Assert.Equal(ZhihuClientConstants.DefaultUserAgent, ZhihuHttpSession.UserAgent);
+    }
+
+    [Fact]
+    public async Task AuthenticatedPostSignsFirstWhenExplicitlyRequested()
+    {
+        var handler = new RecordingHandler(Response(200, "{}"));
+        using var session = new ZhihuHttpSession(new CookieContainer(), new ZhihuZse96Signer(), handler);
+        session.ApplyCookies(new ZhihuSessionCookies("session", "device", "csrf"));
+        await session.PostJsonAsync("/api/v4/answers/1/voters", new { type = "up" }, signFirst: true);
+        var request = Assert.Single(handler.Requests);
+        Assert.Equal(new ZhihuZse96Signer().SignUrl("/api/v4/answers/1/voters", "device", request.Body),
+            request.Headers["x-zse-96"]);
     }
 
     [Fact]
@@ -119,22 +147,38 @@ public sealed class HttpSessionTests
     }
 
     [Fact]
-    public async Task WebApiInitializesMissingAnonymousCookies()
+    public async Task AnonymousWebApiDoesNotBootstrapCookiesImplicitly()
     {
         var cookies = new CookieContainer();
         var handler = new TestHttpHandler(cookies,
-            TestHttpHandler.Response(200, "<title>安全验证</title>", "text/html", "_xsrf=csrf; Path=/; Secure"),
-            TestHttpHandler.Response(200, "plain-text-device", "text/plain", "d_c0=device; Path=/; Secure"),
             TestHttpHandler.Response(200, """{"data":[]}"""),
             TestHttpHandler.Response(200, """{"data":[]}"""));
         using var session = new ZhihuHttpSession(cookies, new ZhihuZse96Signer(), handler);
         await session.GetJsonAsync("/api/v4/search_v3");
         await session.GetJsonAsync("/api/v4/search_v3");
-        Assert.Equal(4, handler.Requests.Count);
+        Assert.Equal(2, handler.Requests.Count);
+        Assert.All(handler.Requests, request =>
+        {
+            Assert.Equal("/api/v4/search_v3", request.Uri.AbsolutePath);
+            Assert.False(request.Headers.ContainsKey("x-zse-96"));
+        });
+        Assert.Equal("", session.GetCookie("d_c0"));
+    }
+
+    [Fact]
+    public async Task AnonymousCookiesCanBeBootstrappedExplicitly()
+    {
+        var cookies = new CookieContainer();
+        var handler = new TestHttpHandler(cookies,
+            TestHttpHandler.Response(200, "<title>安全验证</title>", "text/html", "_xsrf=csrf; Path=/; Secure"),
+            TestHttpHandler.Response(200, "plain-text-device", "text/plain", "d_c0=device; Path=/; Secure"));
+        using var session = new ZhihuHttpSession(cookies, new ZhihuZse96Signer(), handler);
+        await session.EnsureAnonymousCookiesAsync();
+        await session.EnsureAnonymousCookiesAsync();
+        Assert.Equal(2, handler.Requests.Count);
         Assert.Equal("/signin", handler.Requests[0].Uri.AbsolutePath);
         Assert.Equal("/udid", handler.Requests[1].Uri.AbsolutePath);
-        Assert.Equal("{}", handler.Requests[1].Body);
-        Assert.Equal("csrf", handler.Requests[2].Headers["x-xsrftoken"]);
+        Assert.Equal("csrf", session.GetCookie("_xsrf"));
         Assert.Equal("device", session.GetCookie("d_c0"));
     }
 
@@ -145,6 +189,7 @@ public sealed class HttpSessionTests
         var handler = new TestHttpHandler(cookies, TestHttpHandler.Response(503, "{}"),
             TestHttpHandler.Response(503, "{}"), TestHttpHandler.Response(200, """{"data":[]}"""));
         using var session = new ZhihuHttpSession(cookies, new ZhihuZse96Signer(), handler);
+        await session.EnsureAnonymousCookiesAsync();
         await session.GetJsonAsync("/api/v4/search_v3");
         Assert.Equal(3, handler.Requests.Count);
     }
@@ -190,7 +235,7 @@ public sealed class HttpSessionTests
         var handler = new TestHttpHandler(cookies, TestHttpHandler.Response(403,
             JsonSerializer.Serialize(new { error = new { code = 40352, redirect } })));
         using var session = new ZhihuHttpSession(cookies, new ZhihuZse96Signer(), handler);
-        var error = await Assert.ThrowsAsync<ZhihuApiException>(() => session.GetJsonAsync("/api/v4/me"));
+        var error = await Assert.ThrowsAsync<ZhihuApiException>(() => session.EnsureAnonymousCookiesAsync());
         Assert.Equal(redirect, error.RedirectUrl);
         Assert.DoesNotContain("Cookie", error.Message);
         Assert.Single(handler.Requests);
@@ -209,6 +254,51 @@ public sealed class HttpSessionTests
         var error = await Assert.ThrowsAsync<ZhihuApiException>(() => session.GetJsonAsync("/api/v4/me"));
         Assert.Equal(ZhihuErrorKind.RiskControlChallenge, error.Kind);
         Assert.Equal(redirect, error.RedirectUrl);
+    }
+
+    [Fact]
+    public async Task SuccessfulRefreshRetriesOnlyOnce()
+    {
+        var handler = new RecordingHandler(Response(401, "{}"), Response(401, "{}"));
+        using var session = new ZhihuHttpSession(new CookieContainer(), new ZhihuZse96Signer(), handler);
+        session.ApplyCookies(new ZhihuSessionCookies("session", "device", "csrf"));
+        var refreshes = 0;
+        session.SessionRefresher = _ =>
+        {
+            refreshes++;
+            return Task.FromResult(true);
+        };
+        await Assert.ThrowsAsync<ZhihuApiException>(() => session.GetJsonAsync("/api/v4/me"));
+        Assert.Equal(1, refreshes);
+        Assert.Equal(2, handler.Requests.Count);
+    }
+
+    [Fact]
+    public async Task RefreshInternalPostDoesNotInvokeRefresher()
+    {
+        var handler = new RecordingHandler(Response(401, "{}"));
+        using var session = new ZhihuHttpSession(new CookieContainer(), new ZhihuZse96Signer(), handler);
+        session.AddCookie("z_c0", "session");
+        session.SessionRefresher = _ => throw new InvalidOperationException("Refresh recursion.");
+        await Assert.ThrowsAsync<ZhihuApiException>(() => session.PostStringAsync("/api/v3/oauth/sign_in",
+            "encrypted", "application/x-www-form-urlencoded;charset=UTF-8", allowRefresh: false));
+        Assert.Single(handler.Requests);
+    }
+
+    [Fact]
+    public async Task UnchangedOrAnonymousCookiesDoNotRaiseRotationEvent()
+    {
+        var cookies = new CookieContainer();
+        var handler = new TestHttpHandler(cookies, Response(200, "{}"),
+            TestHttpHandler.Response(200, "{}", "application/json", "d_c0=anonymous-device; Path=/; Secure"));
+        using var session = new ZhihuHttpSession(cookies, new ZhihuZse96Signer(), handler);
+        var updates = 0;
+        session.CookiesUpdated += _ => updates++;
+        session.ApplyCookies(new ZhihuSessionCookies("session", "device", "csrf"));
+        await session.GetJsonAsync("/api/v4/me");
+        session.ClearCookies();
+        await session.GetJsonAsync("/api/v4/search_v3");
+        Assert.Equal(0, updates);
     }
 
     [Fact]

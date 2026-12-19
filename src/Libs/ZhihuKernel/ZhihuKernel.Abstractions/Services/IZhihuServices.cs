@@ -20,13 +20,17 @@ public interface IZhihuAuthService
     ZhihuUser? CurrentUser { get; }
     bool IsAuthenticated { get; }
     event EventHandler<ZhihuUser?>? AuthStateChanged;
+    event EventHandler? SessionExpired;
 
     Task<ZhihuUser?> TryRestoreSessionAsync(CancellationToken cancellationToken = default);
+    Task<bool> RefreshSessionAsync(CancellationToken cancellationToken = default);
+    Task<ZhihuUser> CompleteWebSignInAsync(string rawCookieHeader, CancellationToken cancellationToken = default);
     Task<QrLoginSession> CreateQrLoginAsync(CancellationToken cancellationToken = default);
     Task<QrPollResult> PollQrLoginAsync(QrLoginSession session, CancellationToken cancellationToken = default);
     Task<byte[]?> GetSignInCaptchaImageAsync(CancellationToken cancellationToken = default);
     Task<ZhihuUser> SignInWithPasswordAsync(string username, string password, string? captchaText = null, CancellationToken cancellationToken = default);
     Task<ZhihuUser> SignInWithCookieStringAsync(string rawCookieHeader, CancellationToken cancellationToken = default);
+    ZhihuSessionCookies ExportCookies();
     Task SignOutAsync(CancellationToken cancellationToken = default);
 }
 

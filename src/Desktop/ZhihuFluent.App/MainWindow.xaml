@@ -52,7 +52,7 @@
                         VerticalAlignment="Center" Click="AccountButton_Click" SizeChanged="AppTitleBar_SizeChanged">
                     <StackPanel Orientation="Horizontal" Spacing="6">
                         <icons:SymbolIcon Symbol="Person" FontSize="16" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-                        <TextBlock x:Name="AccountButtonText" Text="登录" FontSize="13" MaxWidth="100"
+                        <TextBlock x:Name="AccountButtonText" Text="我的账号" FontSize="13" MaxWidth="100"
                                    TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
                     </StackPanel>
                 </Button>
@@ -80,7 +80,7 @@
                 </NavigationViewItem>
             </NavigationView.MenuItems>
             <NavigationView.FooterMenuItems>
-                <NavigationViewItem x:Name="AccountNavItem" Content="登录 / 账号" Tag="account">
+                <NavigationViewItem x:Name="AccountNavItem" Content="我的账号" Tag="account">
                     <NavigationViewItem.Icon><icons:SymbolIcon Symbol="Person" /></NavigationViewItem.Icon>
                 </NavigationViewItem>
                 <NavigationViewItem Content="设置" Tag="settings">

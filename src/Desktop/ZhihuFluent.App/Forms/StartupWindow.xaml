@@ -1,0 +1,87 @@
+<Window
+    x:Class="ZhihuFluent.App.Forms.StartupWindow"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    Title="知阅">
+    <Grid x:Name="StartupRoot" Loaded="StartupRoot_Loaded">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="44" />
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
+        <Grid x:Name="StartupTitleBar" Background="Transparent" Padding="12,0,120,0">
+            <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                <Border Width="24" Height="24" CornerRadius="6">
+                    <Border.Background>
+                        <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
+                            <GradientStop Color="#1772F6" Offset="0" />
+                            <GradientStop Color="#005CE6" Offset="1" />
+                        </LinearGradientBrush>
+                    </Border.Background>
+                    <TextBlock Text="知" FontFamily="Microsoft YaHei UI" FontSize="13" FontWeight="Bold"
+                               Foreground="White" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                </Border>
+                <TextBlock Text="知阅" FontSize="13" FontWeight="SemiBold" VerticalAlignment="Center" />
+            </StackPanel>
+        </Grid>
+        <Grid x:Name="RestorePanel" Grid.Row="1" Padding="28">
+            <StackPanel Spacing="20" HorizontalAlignment="Center" VerticalAlignment="Center" MaxWidth="440">
+                <Border Width="56" Height="56" CornerRadius="14" HorizontalAlignment="Center">
+                    <Border.Background>
+                        <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
+                            <GradientStop Color="#1772F6" Offset="0" />
+                            <GradientStop Color="#005CE6" Offset="1" />
+                        </LinearGradientBrush>
+                    </Border.Background>
+                    <TextBlock Text="知" FontFamily="Microsoft YaHei UI" FontSize="30" FontWeight="Bold"
+                               Foreground="White" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                </Border>
+                <TextBlock Text="知阅" Style="{StaticResource SubtitleTextBlockStyle}" HorizontalAlignment="Center" />
+                <ProgressRing x:Name="RestoreProgress" Width="32" Height="32" IsActive="True" />
+                <TextBlock x:Name="RestoreStatus" Text="正在验证登录状态…" TextAlignment="Center" TextWrapping="Wrap"
+                           Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                <InfoBar x:Name="RestoreNotice" IsOpen="False" Severity="Warning" IsClosable="False">
+                    <StackPanel Orientation="Horizontal" Spacing="8">
+                        <Button x:Name="RetryRestoreButton" Content="重试恢复" Click="RetryRestore_Click" />
+                        <Button x:Name="UseSignInButton" Content="重新登录" Click="UseSignIn_Click" />
+                    </StackPanel>
+                </InfoBar>
+            </StackPanel>
+        </Grid>
+        <Grid x:Name="SignInPanel" Grid.Row="1" Visibility="Collapsed">
+            <Grid.Transitions>
+                <TransitionCollection><EntranceThemeTransition /></TransitionCollection>
+            </Grid.Transitions>
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="*" />
+            </Grid.RowDefinitions>
+            <Grid Padding="16,12" ColumnSpacing="12" BorderThickness="0,0,0,1"
+                  BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <TextBlock Text="请登录知乎账号后开始阅读（支持知乎 App 扫码、短信或密码登录）"
+                           FontSize="12" TextWrapping="Wrap" VerticalAlignment="Center"
+                           Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                <Button x:Name="RefreshSignInButton" Grid.Column="1" Content="刷新"
+                        VerticalAlignment="Center" Click="RefreshSignIn_Click" />
+            </Grid>
+            <InfoBar x:Name="SignInNotice" Grid.Row="1" IsOpen="False" Severity="Informational" Margin="12,8,12,0">
+                <InfoBar.ActionButton>
+                    <Button x:Name="RetryCompletionButton" Content="重试同步" Visibility="Collapsed" Click="RetryCompletion_Click" />
+                </InfoBar.ActionButton>
+            </InfoBar>
+            <Grid Grid.Row="2">
+                <Grid x:Name="WebHost" />
+                <Grid x:Name="SignInOverlay" Background="{ThemeResource SolidBackgroundFillColorBaseBrush}">
+                    <StackPanel Spacing="16" HorizontalAlignment="Center" VerticalAlignment="Center" Margin="24">
+                        <ProgressRing Width="32" Height="32" IsActive="True" />
+                        <TextBlock x:Name="SignInStatus" Text="正在加载知乎登录页…" TextWrapping="Wrap" TextAlignment="Center" />
+                    </StackPanel>
+                </Grid>
+            </Grid>
+        </Grid>
+    </Grid>
+</Window>

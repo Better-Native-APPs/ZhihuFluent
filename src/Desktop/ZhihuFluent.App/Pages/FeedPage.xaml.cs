@@ -39,7 +39,6 @@ public sealed partial class FeedPage : Page
     private CommentsPaneControl? _inlineComments;
     private string? _nextUrl;
     private string? _collectionId;
-    private string? _verificationUrl;
     private int _offset;
     private bool _feedLoading;
     private bool _collectionsLoading;
@@ -109,22 +108,12 @@ public sealed partial class FeedPage : Page
         App.Current.MainWindow?.SetReaderBack(false);
     }
 
-    public void OnAuthChanged()
-    {
-        if (!_loaded) return;
-        CloseReader();
-        _ = LoadFeedAsync(reset: true);
-    }
-
     private void OnSettingsChanged(object? sender, EventArgs args) => DispatcherQueue.TryEnqueue(() =>
     {
         if (!_loaded) return;
         ApplyLayout();
         RenderActiveArticle();
     });
-
-    private string EffectiveKind => !_client.Auth.IsAuthenticated &&
-        _request.Kind is "recommend" or "following" or "collections" ? "hot" : _request.Kind;
 
     private async Task LoadFeedAsync(bool reset)
     {
@@ -142,7 +131,7 @@ public sealed partial class FeedPage : Page
             _nextUrl = null;
             _offset = 0;
             FeedNotice.IsOpen = false;
-            FeedVerifyButton.Visibility = Visibility.Collapsed;
+            FeedSignInButton.Visibility = Visibility.Collapsed;
             FeedRecoveryActions.Visibility = Visibility.Collapsed;
             EmptyFeed.Visibility = Visibility.Collapsed;
             CollectionPicker.Visibility = Visibility.Collapsed;
@@ -152,10 +141,9 @@ public sealed partial class FeedPage : Page
         _feedLoading = true;
         FeedBusy.IsActive = true;
         MoreFeedButton.IsEnabled = false;
-        LoginPrompt.IsOpen = !_client.Auth.IsAuthenticated && _request.Kind is "recommend" or "following" or "collections";
-        FeedTitle.Text = EffectiveKind switch
+        FeedTitle.Text = _request.Kind switch
         {
-            "hot" => LoginPrompt.IsOpen ? "先逛逛热榜" : "热榜",
+            "hot" => "热榜",
             "following" => "关注",
             "collections" => "收藏夹",
             "search" => $"搜索 · {_request.Query}",
@@ -165,7 +153,7 @@ public sealed partial class FeedPage : Page
         {
             IReadOnlyList<ZhihuFeedItem> items;
             bool isEnd;
-            switch (EffectiveKind)
+            switch (_request.Kind)
             {
                 case "hot":
                     var hot = await _client.Hot.GetHotListAsync(cancellationToken: token);
@@ -215,19 +203,11 @@ public sealed partial class FeedPage : Page
             EmptyFeed.Visibility = _feedIds.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested) { }
-        catch (ZhihuApiException ex) when (ex.Kind == ZhihuErrorKind.RiskControlChallenge || ex.ZhihuErrorCode == 40352)
-        {
-            if (!token.IsCancellationRequested)
-            {
-                ShowRiskChallenge(ex.RedirectUrl);
-                MoreFeedButton.Visibility = Visibility.Collapsed;
-            }
-        }
         catch (Exception ex)
         {
             if (!token.IsCancellationRequested)
             {
-                ShowError("内容加载失败", ex.Message);
+                ShowError("内容加载失败", ex);
                 MoreFeedButton.Visibility = Visibility.Collapsed;
             }
         }
@@ -260,9 +240,10 @@ public sealed partial class FeedPage : Page
                 offset += page.Items.Count;
             } while (!page.IsEnd && page.Items.Count > 0);
         }
+        catch (ZhihuApiException ex) when (RequiresSignIn(ex)) { throw; }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            ShowError("云端收藏夹暂不可用", ex.Message);
+            ShowError("云端收藏夹暂不可用", ex);
         }
         finally { _collectionsLoading = false; }
         var selected = CollectionPicker.Items.OfType<ComboBoxItem>().FirstOrDefault(x => (string?)x.Tag == _collectionId)
@@ -330,7 +311,7 @@ public sealed partial class FeedPage : Page
         bookmark.Click += (_, _) =>
         {
             try { SetActionLabel(bookmark, _bookmarks.Toggle(item) ? "已收藏" : "收藏"); }
-            catch (Exception ex) { ShowError("本地收藏未保存", ex.Message); }
+            catch (Exception ex) { ShowError("本地收藏未保存", ex); }
         };
         actions.Children.Add(up);
         actions.Children.Add(down);
@@ -423,7 +404,7 @@ public sealed partial class FeedPage : Page
         {
             if (!token.IsCancellationRequested)
             {
-                ShowError("全文加载失败", ex.Message);
+                ShowError("全文加载失败", ex);
                 ReaderPlaceholder.Text = "全文暂不可用，可以点击刷新重试或收起返回信息流";
                 ReaderPlaceholder.Visibility = Visibility.Visible;
                 if (_inlineHosts.TryGetValue(Key(item), out var host))
@@ -596,13 +577,6 @@ public sealed partial class FeedPage : Page
         }
     }
 
-    private async Task<bool> EnsureSignedInAsync()
-    {
-        if (_client.Auth.IsAuthenticated) return true;
-        try { return App.Current.MainWindow is { } window && await window.ShowLoginAsync(); }
-        catch (Exception ex) { ShowError("登录失败", ex.Message); return false; }
-    }
-
     private async Task VoteFeedAsync(ZhihuFeedItem item, ZhihuVoteType requested, Button upButton)
     {
         if (item.Kind != ZhihuContentKind.Answer)
@@ -610,7 +584,7 @@ public sealed partial class FeedPage : Page
             ShowError("赞同回答", "请打开问题中的回答后赞同；文章投票暂未由接口提供。");
             return;
         }
-        if (!await EnsureSignedInAsync() || !_loaded) return;
+        if (!_loaded) return;
         var id = string.IsNullOrWhiteSpace(item.TargetId) ? item.Id : item.TargetId;
         var previous = _votes.GetValueOrDefault(id, item.UserVote);
         var vote = previous == requested ? ZhihuVoteType.Neutral : requested;
@@ -632,14 +606,14 @@ public sealed partial class FeedPage : Page
             }
         }
         catch (OperationCanceledException) when (!_loaded) { }
-        catch (Exception ex) { if (_loaded) ShowError("投票失败", ex.Message); }
+        catch (Exception ex) { if (_loaded) ShowError("投票失败", ex); }
         finally { upButton.IsEnabled = true; }
     }
 
     private async Task VoteActiveAsync(ZhihuVoteType requested)
     {
         if (ActiveArticle is not { Kind: ZhihuContentKind.Answer } article) return;
-        if (!await EnsureSignedInAsync() || ActiveArticle?.Id != article.Id) return;
+        if (!_loaded || ActiveArticle?.Id != article.Id) return;
         var token = _readerCancellation?.Token ?? default;
         var vote = article.UserVote == requested ? ZhihuVoteType.Neutral : requested;
         UpvoteButton.IsEnabled = false;
@@ -660,7 +634,7 @@ public sealed partial class FeedPage : Page
                 RenderActiveArticle();
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested) { }
-        catch (Exception ex) { if (_loaded) ShowError("投票失败", ex.Message); }
+        catch (Exception ex) { if (_loaded) ShowError("投票失败", ex); }
         finally { UpdateVoteButtons(); }
     }
 
@@ -683,14 +657,14 @@ public sealed partial class FeedPage : Page
         try
         {
             var added = _bookmarks.Toggle(item);
-            FeedVerifyButton.Visibility = Visibility.Collapsed;
+            FeedSignInButton.Visibility = Visibility.Collapsed;
             FeedRecoveryActions.Visibility = Visibility.Collapsed;
             FeedNotice.Severity = InfoBarSeverity.Informational;
             FeedNotice.Title = added ? "已加入本地阅读收藏" : "已移除本地阅读收藏";
             FeedNotice.Message = "本地阅读收藏可在收藏夹中查看；不会修改知乎云端收藏夹。";
             FeedNotice.IsOpen = true;
         }
-        catch (Exception ex) { ShowError("收藏未保存", ex.Message); }
+        catch (Exception ex) { ShowError("收藏未保存", ex); }
     }
 
     private void ToggleFocus()
@@ -709,7 +683,6 @@ public sealed partial class FeedPage : Page
         _collectionId = id;
         await LoadFeedAsync(reset: true);
     }
-    private async void Login_Click(object sender, RoutedEventArgs args) => await EnsureSignedInAsync();
     private async void Upvote_Click(object sender, RoutedEventArgs args) => await VoteActiveAsync(ZhihuVoteType.Up);
     private async void Downvote_Click(object sender, RoutedEventArgs args) => await VoteActiveAsync(ZhihuVoteType.Down);
     private async void Comments_Click(object sender, RoutedEventArgs args) => await ShowCommentsAsync();
@@ -720,32 +693,27 @@ public sealed partial class FeedPage : Page
     }
     private void Focus_Click(object sender, RoutedEventArgs args) => ToggleFocus();
     private void Collapse_Click(object sender, RoutedEventArgs args) => CloseReader();
-    private async void FeedVerify_Click(object sender, RoutedEventArgs args)
-    {
-        try
-        {
-            if (await Windows.System.Launcher.LaunchUriAsync(new Uri(_verificationUrl ?? "https://www.zhihu.com/signin"))) return;
-        }
-        catch (Exception) { }
-        FeedNotice.Message = "无法打开系统浏览器。请在浏览器访问知乎登录页完成安全验证，再返回重试。";
-        FeedNotice.IsOpen = true;
-    }
+    private void FeedSignIn_Click(object sender, RoutedEventArgs args) =>
+        App.Current.SwitchToStartup(clearWebCookies: true, notice: "会话需要重新验证，请重新登录。");
 
-    private void ShowRiskChallenge(string? redirectUrl)
+    private static bool RequiresSignIn(ZhihuApiException error) =>
+        error.Kind is ZhihuErrorKind.Unauthorized or ZhihuErrorKind.RiskControlChallenge ||
+        error.ZhihuErrorCode == 40352;
+
+    private void ShowError(string title, Exception error)
     {
-        _verificationUrl = redirectUrl;
-        FeedNotice.Severity = InfoBarSeverity.Warning;
-        FeedNotice.Title = "需要完成知乎安全验证 (40352)";
-        FeedNotice.Message = "当前网络触发了知乎的人机验证。请在系统浏览器完成安全验证，然后重试加载。";
-        FeedVerifyButton.Visibility = Visibility.Visible;
-        FeedRecoveryActions.Visibility = Visibility.Visible;
-        FeedNotice.IsOpen = true;
+        ShowError(title, error.Message);
+        if (error is ZhihuApiException apiError && RequiresSignIn(apiError))
+        {
+            FeedNotice.Title = "会话需要重新验证";
+            FeedSignInButton.Visibility = Visibility.Visible;
+        }
     }
 
     private void ShowError(string title, string message)
     {
-        FeedVerifyButton.Visibility = Visibility.Collapsed;
-        FeedRecoveryActions.Visibility = Visibility.Collapsed;
+        FeedSignInButton.Visibility = Visibility.Collapsed;
+        FeedRecoveryActions.Visibility = Visibility.Visible;
         FeedNotice.Severity = InfoBarSeverity.Warning;
         FeedNotice.Title = title;
         FeedNotice.Message = message;

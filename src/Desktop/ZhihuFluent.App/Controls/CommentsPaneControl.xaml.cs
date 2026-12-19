@@ -145,11 +145,8 @@ public sealed partial class CommentsPaneControl : UserControl
         finally { if (!token.IsCancellationRequested) UpdateAuth(); }
     }
 
-    private async void Login_Click(object sender, RoutedEventArgs args)
-    {
-        try { if (App.Current.MainWindow is { } window) await window.ShowLoginAsync(); }
-        catch (Exception ex) { ShowError("登录失败", ex.Message); }
-    }
+    private void Login_Click(object sender, RoutedEventArgs args) =>
+        App.Current.SwitchToStartup(clearWebCookies: true, notice: "会话需要重新验证，请重新登录。");
 
     private void Close_Click(object sender, RoutedEventArgs args) => CloseRequested?.Invoke(this, EventArgs.Empty);
     private void CancelReply_Click(object sender, RoutedEventArgs args) => ClearReply();

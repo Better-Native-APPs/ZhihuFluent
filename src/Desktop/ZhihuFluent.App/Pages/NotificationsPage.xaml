@@ -16,10 +16,11 @@
                     <Button Content="发送测试通知" Click="TestNotification_Click" />
                 </StackPanel>
             </Grid>
-            <InfoBar x:Name="LoginPrompt" Title="登录后查看消息" Message="热榜无需登录即可阅读。" Severity="Informational" IsOpen="False">
-                <InfoBar.ActionButton><Button Content="一键登录" Click="Login_Click" /></InfoBar.ActionButton>
+            <InfoBar x:Name="Notice" IsOpen="False" Severity="Warning">
+                <InfoBar.ActionButton>
+                    <Button x:Name="SignInButton" Content="重新登录" Visibility="Collapsed" Click="SignIn_Click" />
+                </InfoBar.ActionButton>
             </InfoBar>
-            <InfoBar x:Name="Notice" IsOpen="False" Severity="Warning" />
             <ProgressRing x:Name="Busy" IsActive="False" Width="28" Height="28" />
             <StackPanel x:Name="NotificationItems" Spacing="8" />
             <TextBlock x:Name="EmptyText" Text="暂时没有新消息" HorizontalAlignment="Center"

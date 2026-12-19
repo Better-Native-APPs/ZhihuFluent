@@ -32,4 +32,33 @@ public sealed class Zse96SignerTests
     [Fact]
     public void EmptyBodyDiffersFromAbsentBody() =>
         Assert.NotEqual(_signer.SignUrl("/api/v4/me", "device"), _signer.SignUrl("/api/v4/me", "device", ""));
+
+    [Theory]
+    [InlineData(0, 24)]
+    [InlineData(1, 24)]
+    [InlineData(13, 24)]
+    [InlineData(14, 44)]
+    [InlineData(29, 44)]
+    [InlineData(30, 64)]
+    [InlineData(46, 88)]
+    [InlineData(62, 108)]
+    public void EncryptsArbitraryLengthsWithZeroPaddedCiphertext(int length, int encodedLength)
+    {
+        var text = new string('a', length);
+        var encrypted = _signer.EncryptPayload(text);
+        Assert.Equal(encodedLength, encrypted.Length);
+        Assert.Equal(encrypted, _signer.EncryptPayload(text));
+    }
+
+    [Theory]
+    [InlineData("-_.!~*'()")]
+    [InlineData("grant_type=refresh_token&refresh_token=token+value%2F")]
+    [InlineData("中文🙂 /?&=+")]
+    public void EncryptsEscapedAndUnicodePayloadsDeterministically(string text)
+    {
+        var encrypted = _signer.EncryptPayload(text);
+        Assert.NotEmpty(encrypted);
+        Assert.Equal(0, encrypted.Length % 4);
+        Assert.Equal(encrypted, _signer.EncryptPayload(text));
+    }
 }

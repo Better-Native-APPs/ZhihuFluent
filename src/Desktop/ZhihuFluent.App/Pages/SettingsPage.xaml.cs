@@ -59,10 +59,10 @@ public sealed partial class SettingsPage : Page
     private void UpdateAccount()
     {
         var user = _auth.CurrentUser;
-        AccountCard.Header = user?.Name ?? "尚未登录";
-        AccountCard.Description = user?.Headline ?? "无需登录即可浏览热榜";
-        LoginButton.Visibility = user is null ? Visibility.Visible : Visibility.Collapsed;
-        SignOutButton.Visibility = user is null ? Visibility.Collapsed : Visibility.Visible;
+        AccountCard.Header = user?.Name ?? "我的账号";
+        var status = _auth.IsAuthenticated ? "会话状态：已登录" : "会话状态：需要重新登录";
+        AccountCard.Description = string.IsNullOrWhiteSpace(user?.Headline)
+            ? status : $"{user.Headline}\n{status}";
     }
 
     private void SettingsControl_Changed(object sender, RoutedEventArgs args) => SaveSettings();
@@ -93,18 +93,42 @@ public sealed partial class SettingsPage : Page
         catch (Exception ex) { ShowError("设置未保存", ex.Message); }
     }
 
-    private async void Login_Click(object sender, RoutedEventArgs args)
+    private async void RefreshSession_Click(object sender, RoutedEventArgs args)
     {
-        try { if (App.Current.MainWindow is { } window) await window.ShowLoginAsync(); }
-        catch (Exception ex) { ShowError("登录失败", ex.Message); }
+        RefreshSessionButton.IsEnabled = false;
+        SignOutButton.IsEnabled = false;
+        try
+        {
+            var refreshed = await _auth.RefreshSessionAsync();
+            UpdateAccount();
+            SettingsNotice.Severity = refreshed ? InfoBarSeverity.Informational : InfoBarSeverity.Warning;
+            SettingsNotice.Title = "登录状态";
+            SettingsNotice.Message = refreshed ? "登录状态已刷新并安全保存" : "登录状态未能刷新，请重新登录。";
+            SettingsNotice.IsOpen = true;
+        }
+        catch (Exception ex) { ShowError("登录状态刷新失败", ex.Message); }
+        finally
+        {
+            RefreshSessionButton.IsEnabled = true;
+            SignOutButton.IsEnabled = true;
+        }
     }
 
     private async void SignOut_Click(object sender, RoutedEventArgs args)
     {
         SignOutButton.IsEnabled = false;
-        try { await _auth.SignOutAsync(); }
+        RefreshSessionButton.IsEnabled = false;
+        try
+        {
+            await _auth.SignOutAsync();
+            App.Current.SwitchToStartup(clearWebCookies: true);
+        }
         catch (Exception ex) { ShowError("退出登录失败", ex.Message); }
-        finally { SignOutButton.IsEnabled = true; }
+        finally
+        {
+            SignOutButton.IsEnabled = true;
+            RefreshSessionButton.IsEnabled = true;
+        }
     }
 
     private void TestNotification_Click(object sender, RoutedEventArgs args) =>
@@ -112,6 +136,7 @@ public sealed partial class SettingsPage : Page
 
     private void ShowError(string title, string message)
     {
+        SettingsNotice.Severity = InfoBarSeverity.Error;
         SettingsNotice.Title = title;
         SettingsNotice.Message = message;
         SettingsNotice.IsOpen = true;

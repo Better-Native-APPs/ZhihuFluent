@@ -18,7 +18,9 @@ public static class ZhihuKernelServiceCollectionExtensions
         services.TryAddSingleton<ZhihuHttpSession>(_ => new ZhihuHttpSession());
         services.TryAddSingleton<IZhihuCookieStore>(_ => new DpapiZhihuCookieStore());
         services.TryAddSingleton<IZhihuDocumentParser, ZhihuHtmlDocumentParser>();
-        services.TryAddSingleton<IZhihuAuthService, ZhihuAuthService>();
+        services.TryAddSingleton<IZhihuAuthService>(provider => new ZhihuAuthService(
+            provider.GetRequiredService<ZhihuHttpSession>(), provider.GetRequiredService<IZhihuCookieStore>(),
+            signer: provider.GetRequiredService<ZhihuZse96Signer>()));
         services.TryAddSingleton<IZhihuFeedService, ZhihuFeedService>();
         services.TryAddSingleton<IZhihuHotService, ZhihuHotService>();
         services.TryAddSingleton<IZhihuContentService, ZhihuContentService>();

@@ -15,6 +15,7 @@ public sealed class WindowsNotificationService : IDisposable
     private readonly string _ledgerPath = Path.Combine(AppSettingsService.DataDirectory, "notified-ids.json");
     private readonly HashSet<string> _notified = new(StringComparer.Ordinal);
     private CancellationTokenSource? _pollCancellation;
+    private CancellationTokenSource? _sessionCancellation;
     private Task? _pollTask;
     private MainWindow? _window;
     private bool _registered;
@@ -46,8 +47,9 @@ public sealed class WindowsNotificationService : IDisposable
 
     public void Start(MainWindow window)
     {
-        if (_disposed || _window is not null) return;
+        if (_disposed || _window is not null || !_auth.IsAuthenticated) return;
         _window = window;
+        _sessionCancellation = new CancellationTokenSource();
         if (!_ledgerAvailable) window.ShowNotice("推送已暂停", LastError ?? "通知去重记录不可用。");
         try
         {
@@ -80,8 +82,9 @@ public sealed class WindowsNotificationService : IDisposable
         _pollCancellation = null;
         _pollInterval = _settings.Current.PollIntervalMinutes;
         _toastsEnabled = _settings.Current.EnableToastNotifications;
-        if (_disposed || !_auth.IsAuthenticated || !_settings.Current.EnableToastNotifications) return;
-        _pollCancellation = new CancellationTokenSource();
+        if (_disposed || _window is null || _sessionCancellation is null ||
+            !_auth.IsAuthenticated || !_settings.Current.EnableToastNotifications) return;
+        _pollCancellation = CancellationTokenSource.CreateLinkedTokenSource(_sessionCancellation.Token);
         _pollTask = PollAsync(_pollCancellation.Token);
     }
 
@@ -111,10 +114,14 @@ public sealed class WindowsNotificationService : IDisposable
 
     public async Task RefreshAsync(CancellationToken cancellationToken = default)
     {
-        if (_disposed || !_auth.IsAuthenticated) return;
+        if (_disposed || _window is null || _sessionCancellation is null || !_auth.IsAuthenticated) return;
+        using var linkedCancellation = CancellationTokenSource.CreateLinkedTokenSource(
+            cancellationToken, _sessionCancellation.Token);
+        cancellationToken = linkedCancellation.Token;
         await _refreshGate.WaitAsync(cancellationToken);
         try
         {
+            cancellationToken.ThrowIfCancellationRequested();
             var page = await _notifications.GetRecentNotificationsAsync(limit: 30, cancellationToken: cancellationToken);
             cancellationToken.ThrowIfCancellationRequested();
             UnreadCount = page.Items.Count(x => !x.IsRead);
@@ -169,7 +176,14 @@ public sealed class WindowsNotificationService : IDisposable
         File.Move(_ledgerPath + ".tmp", _ledgerPath, overwrite: true);
     }
 
-    private void RaiseUpdated() => _window?.DispatcherQueue.TryEnqueue(() => Updated?.Invoke(this, EventArgs.Empty));
+    private void RaiseUpdated()
+    {
+        var window = _window;
+        window?.DispatcherQueue.TryEnqueue(() =>
+        {
+            if (ReferenceEquals(window, _window)) Updated?.Invoke(this, EventArgs.Empty);
+        });
+    }
 
     private void OnNotificationInvoked(AppNotificationManager sender, AppNotificationActivatedEventArgs args)
     {
@@ -178,6 +192,7 @@ public sealed class WindowsNotificationService : IDisposable
         if (window is null || _disposed) return;
         window.DispatcherQueue.TryEnqueue(async () =>
         {
+            if (!ReferenceEquals(window, _window) || _disposed) return;
             try
             {
                 window.RestoreWindow();
@@ -194,21 +209,33 @@ public sealed class WindowsNotificationService : IDisposable
         });
     }
 
-    public void Dispose()
+    public void Stop()
     {
-        if (_disposed) return;
-        _disposed = true;
+        var window = _window;
+        _window = null;
+        _sessionCancellation?.Cancel();
+        _sessionCancellation?.Dispose();
+        _sessionCancellation = null;
         _pollCancellation?.Cancel();
         _pollCancellation?.Dispose();
         _pollCancellation = null;
         _settings.Changed -= OnSettingsChanged;
         _auth.AuthStateChanged -= OnAuthStateChanged;
-        if (_window is not null) AppNotificationManager.Default.NotificationInvoked -= OnNotificationInvoked;
+        if (window is not null) AppNotificationManager.Default.NotificationInvoked -= OnNotificationInvoked;
         if (_registered)
         {
             try { AppNotificationManager.Default.Unregister(); }
             catch (Exception ex) { LastError = ex.Message; }
+            _registered = false;
         }
+        UnreadCount = 0;
         GC.KeepAlive(_pollTask);
+    }
+
+    public void Dispose()
+    {
+        if (_disposed) return;
+        _disposed = true;
+        Stop();
     }
 }

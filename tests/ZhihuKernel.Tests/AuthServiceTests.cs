@@ -1,4 +1,5 @@
 using System.Net;
+using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -9,6 +10,7 @@ using ZhihuKernel.Abstractions.Services;
 using ZhihuKernel.Core.Auth;
 using ZhihuKernel.Core.Http;
 using ZhihuKernel.Core.Signing;
+using ZhihuKernel.Core.Storage;
 
 namespace ZhihuKernel.Tests;
 
@@ -110,27 +112,21 @@ public sealed class AuthServiceTests
         Assert.Equal(HttpMethod.Post, request.Method);
         Assert.Equal("/api/v3/oauth/sign_in", request.Uri.AbsolutePath);
         Assert.Equal("application/x-www-form-urlencoded", request.ContentType);
-        Assert.Equal("3_2.0", request.Headers["x-zse-83"]);
+        Assert.Equal("101_3_3.0", request.Headers["x-zse-93"]);
+        Assert.StartsWith("2.0_", request.Headers["x-zse-96"]);
+        Assert.Equal("3_3.0", request.Headers["x-zse-83"]);
         Assert.Equal("fetch", request.Headers["x-requested-with"]);
         Assert.Equal("https://www.zhihu.com/signin", request.Headers["Referer"]);
         Assert.Equal("https://www.zhihu.com", request.Headers["Origin"]);
-        var fields = request.FormFields;
-        Assert.Equal(11, fields.Count);
-        Assert.Equal("c3cef7c66a1843f8b3a9e6a1e3160e20", fields["client_id"]);
-        Assert.Equal("password", fields["grant_type"]);
-        Assert.Equal("com.zhihu.web", fields["source"]);
-        Assert.InRange(long.Parse(fields["timestamp"]), before, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
-        Assert.Matches("^[0-9a-f]{40}$", fields["signature"]);
-        using var hmac = new HMACSHA1(Encoding.UTF8.GetBytes("d1b964811afb40118a12068ff74a12f4"));
-        var expectedSignature = Convert.ToHexString(hmac.ComputeHash(
-            Encoding.UTF8.GetBytes(fields["grant_type"] + fields["client_id"] + fields["source"] + fields["timestamp"]))).ToLowerInvariant();
-        Assert.Equal(expectedSignature, fields["signature"]);
-        Assert.Equal(expectedUsername, fields["username"]);
-        Assert.Equal("test-password", fields["password"]);
-        Assert.Equal("", fields["captcha"]);
-        Assert.Equal("en", fields["lang"]);
-        Assert.Equal("", fields["utm_source"]);
-        Assert.Equal("homepage", fields["ref_source"]);
+        await AssertEncryptedOAuthFormAsync(request, "password", before, new Dictionary<string, string>
+        {
+            ["username"] = expectedUsername,
+            ["password"] = "test-password",
+            ["captcha"] = "",
+            ["lang"] = "en",
+            ["utm_source"] = "",
+            ["ref_source"] = "homepage"
+        });
         Assert.Equal("user-id", user.Id);
         Assert.Same(user, auth.CurrentUser);
         Assert.True(auth.IsAuthenticated);
@@ -158,6 +154,7 @@ public sealed class AuthServiceTests
         using var auth = new ZhihuAuthService(session, new MemoryCookieStore(), () => CreateSession(loginCookies, loginHandler));
 
         Assert.Equal(png, await auth.GetSignInCaptchaImageAsync());
+        var before = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
         await auth.SignInWithPasswordAsync("anonymous", "test-password", " abCD ");
 
         Assert.Equal(6, loginHandler.Requests.Count);
@@ -168,7 +165,15 @@ public sealed class AuthServiceTests
         Assert.Equal("/api/v3/oauth/captcha?lang=en", loginHandler.Requests[4].Uri.PathAndQuery);
         Assert.Single(loginHandler.Requests[4].FormFields);
         Assert.Equal("abCD", loginHandler.Requests[4].FormFields["input_text"]);
-        Assert.Equal(" abCD ", loginHandler.Requests[5].FormFields["captcha"]);
+        await AssertEncryptedOAuthFormAsync(loginHandler.Requests[5], "password", before, new Dictionary<string, string>
+        {
+            ["username"] = "anonymous",
+            ["password"] = "test-password",
+            ["captcha"] = " abCD ",
+            ["lang"] = "en",
+            ["utm_source"] = "",
+            ["ref_source"] = "homepage"
+        });
         Assert.Equal("cookie-token", session.GetCookie("z_c0"));
     }
 
@@ -177,11 +182,14 @@ public sealed class AuthServiceTests
     {
         var cookies = new CookieContainer();
         var handler = new TestHttpHandler(cookies, SignInResponse(), UdidResponse(),
-            TestHttpHandler.Response(200, """{"show_captcha":false}"""));
+            TestHttpHandler.Response(200, """{"show_captcha":false}"""),
+            TestHttpHandler.Response(200, """{}"""));
         using var session = new ZhihuHttpSession();
         using var auth = new ZhihuAuthService(session, new MemoryCookieStore(), () => CreateSession(cookies, handler));
         Assert.Null(await auth.GetSignInCaptchaImageAsync());
-        Assert.Equal(3, handler.Requests.Count);
+        Assert.Equal(4, handler.Requests.Count);
+        Assert.Equal(HttpMethod.Put, handler.Requests[3].Method);
+        Assert.Equal("/api/v3/oauth/captcha?lang=en", handler.Requests[3].Uri.PathAndQuery);
     }
 
     [Fact]
@@ -216,6 +224,482 @@ public sealed class AuthServiceTests
         await Assert.ThrowsAsync<ArgumentException>(() => auth.SignInWithPasswordAsync(username, password));
     }
 
+    [Fact]
+    public async Task CompleteWebSignInRejectsMissingAuthTokenWithoutNetworkCalls()
+    {
+        var cookies = new CookieContainer();
+        var handler = new TestHttpHandler(cookies);
+        using var session = CreateSession(cookies, handler);
+        var store = new MemoryCookieStore();
+        using var auth = new ZhihuAuthService(session, store);
+
+        var error = await Assert.ThrowsAsync<ZhihuApiException>(() =>
+            auth.CompleteWebSignInAsync("d_c0=device; _xsrf=csrf"));
+
+        Assert.Equal(ZhihuErrorKind.Unauthorized, error.Kind);
+        Assert.Equal("尚未检测到知乎登录凭证 (z_c0)。", error.Message);
+        Assert.Empty(handler.Requests);
+        Assert.Null(store.Saved);
+    }
+
+    [Theory]
+    [InlineData("z_c0=web-token; d_c0=device; _xsrf=csrf", false)]
+    [InlineData("z_c0=web-token", true)]
+    public async Task CompleteWebSignInReplacesStaleCookiesAndSavesValidatedUser(string rawCookies, bool populate)
+    {
+        var cookies = new CookieContainer();
+        var responses = new List<HttpResponseMessage>();
+        if (populate)
+            responses.Add(TestHttpHandler.Response(200, "<html></html>", "text/html",
+                "d_c0=device; Path=/; Secure", "_xsrf=csrf; Path=/; Secure"));
+        responses.Add(TestHttpHandler.Response(200, MeResponse));
+        var handler = new TestHttpHandler(cookies, responses.ToArray());
+        using var session = CreateSession(cookies, handler);
+        session.ApplyCookies(new ZhihuSessionCookies("stale", "stale-device", "stale-csrf",
+            new Dictionary<string, string> { ["stale_extra"] = "stale" }));
+        var store = new MemoryCookieStore();
+        using var auth = new ZhihuAuthService(session, store);
+        var notifications = new List<ZhihuUser?>();
+        auth.AuthStateChanged += (_, user) => notifications.Add(user);
+
+        var user = await auth.CompleteWebSignInAsync(rawCookies);
+
+        Assert.Equal("user-id", user.Id);
+        Assert.Same(user, auth.CurrentUser);
+        Assert.Same(user, notifications.Last());
+        Assert.True(auth.IsAuthenticated);
+        Assert.Equal("web-token", store.Saved?.Zc0);
+        Assert.Equal("device", store.Saved?.Dc0);
+        Assert.Equal("csrf", store.Saved?.Xsrf);
+        Assert.Equal("", session.GetCookie("stale_extra"));
+        Assert.Equal(populate ? 2 : 1, handler.Requests.Count);
+        Assert.Equal("/api/v4/me", handler.Requests.Last().Uri.AbsolutePath);
+        Assert.StartsWith("2.0_", handler.Requests.Last().Headers["x-zse-96"]);
+        if (populate)
+            Assert.Equal("/", handler.Requests[0].Uri.AbsolutePath);
+    }
+
+    [Fact]
+    public async Task CompleteWebSignInPersistsDpapiProtectedCookies()
+    {
+        var cookies = new CookieContainer();
+        var handler = new TestHttpHandler(cookies, TestHttpHandler.Response(200, MeResponse));
+        using var session = CreateSession(cookies, handler);
+        var store = new DpapiZhihuCookieStore(Path.Combine(AppContext.BaseDirectory,
+            "test-session-" + Guid.NewGuid().ToString("N") + ".dat"));
+        using var auth = new ZhihuAuthService(session, store);
+        try
+        {
+            await auth.CompleteWebSignInAsync("z_c0=web-token; d_c0=device; _xsrf=csrf");
+            var persisted = await store.LoadAsync();
+            Assert.Equal("web-token", persisted?.Zc0);
+            Assert.Equal("device", persisted?.Dc0);
+            Assert.Equal("csrf", persisted?.Xsrf);
+        }
+        finally
+        {
+            await store.ClearAsync();
+        }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task RefreshSessionUsesEncryptedOAuthAndPersistsRotatedToken(bool accessTokenInBody)
+    {
+        var cookies = new CookieContainer();
+        var oauthResponse = accessTokenInBody
+            ? TestHttpHandler.Response(200, """{"access_token":"rotated-token"}""")
+            : TestHttpHandler.Response(200, "{}", "application/json", "z_c0=rotated-token; Path=/; Secure");
+        var handler = new TestHttpHandler(cookies,
+            TestHttpHandler.Response(200, """{"refresh_token":"refresh+token/value"}"""), oauthResponse);
+        using var session = CreateSession(cookies, handler);
+        session.ApplyCookies(new ZhihuSessionCookies("expired-token", "device", "csrf"));
+        var store = new MemoryCookieStore();
+        await store.SaveAsync(session.ExportCookies());
+        using var auth = new ZhihuAuthService(session, store);
+        var expired = 0;
+        auth.SessionExpired += (_, _) => expired++;
+        var before = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+
+        Assert.True(await auth.RefreshSessionAsync());
+
+        Assert.Equal(2, handler.Requests.Count);
+        var refresh = handler.Requests[0];
+        Assert.Equal(HttpMethod.Post, refresh.Method);
+        Assert.Equal("/api/account/prod/token/refresh", refresh.Uri.AbsolutePath);
+        Assert.Equal("", refresh.Body);
+        Assert.Equal("application/x-www-form-urlencoded", refresh.ContentType);
+        Assert.Equal("https://www.zhihu.com", refresh.Headers["Origin"]);
+        Assert.Equal("https://www.zhihu.com/signin", refresh.Headers["Referer"]);
+        Assert.Equal("fetch", refresh.Headers["x-requested-with"]);
+        var oauth = handler.Requests[1];
+        Assert.Equal(HttpMethod.Post, oauth.Method);
+        Assert.Equal("/api/v3/oauth/sign_in", oauth.Uri.AbsolutePath);
+        Assert.Equal("3_3.0", oauth.Headers["x-zse-83"]);
+        Assert.Equal("application/x-www-form-urlencoded", oauth.ContentType);
+        await AssertEncryptedOAuthFormAsync(oauth, "refresh_token", before,
+            new Dictionary<string, string> { ["refresh_token"] = "refresh+token/value" });
+        Assert.Equal("rotated-token", session.GetCookie("z_c0"));
+        Assert.Equal("rotated-token", store.Saved?.Zc0);
+        Assert.Equal(0, expired);
+    }
+
+    [Fact]
+    public async Task UnauthorizedApiGetRefreshesOnceAndRetriesWithRotatedCookie()
+    {
+        var cookies = new CookieContainer();
+        var handler = new TestHttpHandler(cookies, TestHttpHandler.Response(401, "{}"),
+            TestHttpHandler.Response(200, """{"refresh_token":"refresh-token"}"""),
+            TestHttpHandler.Response(200, "{}", "application/json", "z_c0=rotated-token; Path=/; Secure"),
+            TestHttpHandler.Response(200, """{"id":"answer-id"}"""));
+        using var session = CreateSession(cookies, handler);
+        session.ApplyCookies(new ZhihuSessionCookies("expired-token", "device", "csrf"));
+        var store = new MemoryCookieStore();
+        using var auth = new ZhihuAuthService(session, store);
+
+        var result = await session.GetJsonAsync("/api/v4/answers/1");
+
+        Assert.Equal("answer-id", result.GetProperty("id").GetString());
+        Assert.Equal(new[] { "/api/v4/answers/1", "/api/account/prod/token/refresh",
+            "/api/v3/oauth/sign_in", "/api/v4/answers/1" }, handler.Requests.Select(r => r.Uri.AbsolutePath));
+        Assert.Contains("z_c0=expired-token", handler.Requests[0].Headers["Cookie"]);
+        Assert.Contains("z_c0=rotated-token", handler.Requests[3].Headers["Cookie"]);
+        Assert.Equal("rotated-token", store.Saved?.Zc0);
+    }
+
+    [Theory]
+    [InlineData(401, false)]
+    [InlineData(403, false)]
+    [InlineData(401, true)]
+    [InlineData(403, true)]
+    public async Task FailedRefreshInvalidatesCookiesStoreAndUserAndRaisesSessionExpired(int status, bool oauthFailure)
+    {
+        var cookies = new CookieContainer();
+        var responses = new List<HttpResponseMessage> { TestHttpHandler.Response(200, MeResponse) };
+        if (oauthFailure)
+            responses.Add(TestHttpHandler.Response(200, """{"refresh_token":"refresh-token"}"""));
+        responses.Add(TestHttpHandler.Response(status, "{}"));
+        var handler = new TestHttpHandler(cookies, responses.ToArray());
+        using var session = CreateSession(cookies, handler);
+        var store = new MemoryCookieStore();
+        using var auth = new ZhihuAuthService(session, store);
+        await auth.CompleteWebSignInAsync("z_c0=expired-token; d_c0=device; _xsrf=csrf");
+        var expired = 0;
+        auth.SessionExpired += (_, _) => expired++;
+
+        Assert.False(await auth.RefreshSessionAsync());
+
+        Assert.False(session.HasAuthToken);
+        Assert.Equal("", session.GetCookie("d_c0"));
+        Assert.Null(store.Saved);
+        Assert.Null(auth.CurrentUser);
+        Assert.False(auth.IsAuthenticated);
+        Assert.Equal(1, expired);
+        Assert.Equal(oauthFailure ? 3 : 2, handler.Requests.Count);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task MissingRefreshTokenInvalidatesSessionEvenWhenResponseDeletesAuthCookie(bool deletesAuthCookie)
+    {
+        var cookies = new CookieContainer();
+        var response = deletesAuthCookie
+            ? TestHttpHandler.Response(200, "{}", "application/json",
+                "z_c0=deleted; Domain=.zhihu.com; Path=/; Max-Age=0; Secure")
+            : TestHttpHandler.Response(200, "{}");
+        var handler = new TestHttpHandler(cookies, response);
+        using var session = CreateSession(cookies, handler);
+        session.ApplyCookies(new ZhihuSessionCookies("expired-token", "device", "csrf"));
+        var store = new MemoryCookieStore();
+        await store.SaveAsync(session.ExportCookies());
+        using var auth = new ZhihuAuthService(session, store);
+        var expired = 0;
+        auth.SessionExpired += (_, _) => expired++;
+
+        Assert.False(await auth.RefreshSessionAsync());
+
+        Assert.False(session.HasAuthToken);
+        Assert.Null(store.Saved);
+        Assert.Equal(1, expired);
+        Assert.Single(handler.Requests);
+    }
+
+    [Fact]
+    public async Task RefreshWithoutAuthTokenMakesNoNetworkCalls()
+    {
+        var cookies = new CookieContainer();
+        var handler = new TestHttpHandler(cookies);
+        using var session = CreateSession(cookies, handler);
+        using var auth = new ZhihuAuthService(session, new MemoryCookieStore());
+        Assert.False(await auth.RefreshSessionAsync());
+        Assert.Empty(handler.Requests);
+    }
+
+    [Fact]
+    public async Task TransientRefreshNetworkFailurePreservesSavedSession()
+    {
+        var cookies = new CookieContainer();
+        using var session = CreateSession(cookies, new NetworkFailureHandler());
+        session.ApplyCookies(new ZhihuSessionCookies("saved-token", "device", "csrf"));
+        var store = new MemoryCookieStore();
+        await store.SaveAsync(session.ExportCookies());
+        using var auth = new ZhihuAuthService(session, store);
+        var expired = 0;
+        auth.SessionExpired += (_, _) => expired++;
+
+        Assert.False(await auth.RefreshSessionAsync());
+
+        Assert.Equal("saved-token", session.GetCookie("z_c0"));
+        Assert.Equal("saved-token", store.Saved?.Zc0);
+        Assert.Equal(0, expired);
+    }
+
+    [Theory]
+    [InlineData(500, false)]
+    [InlineData(503, false)]
+    [InlineData(502, true)]
+    public async Task TransientRefreshServerFailurePreservesSavedSession(int status, bool oauthFailure)
+    {
+        var cookies = new CookieContainer();
+        var responses = new List<HttpResponseMessage>();
+        if (oauthFailure)
+            responses.Add(TestHttpHandler.Response(200, """{"refresh_token":"refresh-token"}"""));
+        responses.Add(TestHttpHandler.Response(status, "{}"));
+        var handler = new TestHttpHandler(cookies, responses.ToArray());
+        using var session = CreateSession(cookies, handler);
+        session.ApplyCookies(new ZhihuSessionCookies("saved-token", "device", "csrf"));
+        var store = new MemoryCookieStore();
+        await store.SaveAsync(session.ExportCookies());
+        using var auth = new ZhihuAuthService(session, store);
+        var expired = 0;
+        auth.SessionExpired += (_, _) => expired++;
+
+        Assert.False(await auth.RefreshSessionAsync());
+
+        Assert.Equal("saved-token", store.Saved?.Zc0);
+        Assert.Equal("saved-token", session.GetCookie("z_c0"));
+        Assert.Equal(0, expired);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ConcurrentRefreshCallsShareOneAttempt(bool succeeds)
+    {
+        var cookies = new CookieContainer();
+        var handler = new CoordinatedRefreshHandler(cookies, succeeds);
+        using var session = CreateSession(cookies, handler);
+        session.ApplyCookies(new ZhihuSessionCookies("saved-token", "device", "csrf"));
+        using var auth = new ZhihuAuthService(session, new MemoryCookieStore());
+        var first = auth.RefreshSessionAsync();
+        await handler.Started.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        var second = auth.RefreshSessionAsync();
+        var third = auth.RefreshSessionAsync();
+        handler.Continue.SetResult();
+
+        Assert.All(await Task.WhenAll(first, second, third), result => Assert.Equal(succeeds, result));
+        Assert.Equal(1, handler.RefreshCalls);
+        Assert.Equal(succeeds ? 1 : 0, handler.OAuthCalls);
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("d_c0=device; _xsrf=csrf")]
+    public async Task RestoreWithoutSavedAuthTokenMakesNoNetworkCalls(string? rawCookies)
+    {
+        var cookies = new CookieContainer();
+        var handler = new TestHttpHandler(cookies);
+        using var session = CreateSession(cookies, handler);
+        var store = new MemoryCookieStore();
+        if (rawCookies is not null)
+            await store.SaveAsync(ZhihuCookieParser.Parse(rawCookies));
+        using var auth = new ZhihuAuthService(session, store);
+
+        Assert.Null(await auth.TryRestoreSessionAsync());
+        Assert.Empty(handler.Requests);
+    }
+
+    [Fact]
+    public async Task RestoreExpiredSessionRefreshesAndSavesValidatedUser()
+    {
+        var cookies = new CookieContainer();
+        var handler = new TestHttpHandler(cookies, TestHttpHandler.Response(401, "{}"),
+            TestHttpHandler.Response(200, """{"refresh_token":"refresh-token"}"""),
+            TestHttpHandler.Response(200, """{"access_token":"rotated-token"}"""),
+            TestHttpHandler.Response(200, MeResponse));
+        using var session = CreateSession(cookies, handler);
+        var store = new MemoryCookieStore();
+        await store.SaveAsync(new ZhihuSessionCookies("expired-token", "device", "csrf"));
+        using var auth = new ZhihuAuthService(session, store);
+
+        var user = await auth.TryRestoreSessionAsync();
+
+        Assert.Equal("user-id", user?.Id);
+        Assert.Same(user, auth.CurrentUser);
+        Assert.Equal("rotated-token", store.Saved?.Zc0);
+        Assert.Equal(4, handler.Requests.Count);
+        Assert.Equal("/api/v4/me", handler.Requests[0].Uri.AbsolutePath);
+        Assert.Equal("/api/v4/me", handler.Requests[3].Uri.AbsolutePath);
+    }
+
+    [Fact]
+    public async Task RestoreUnauthorizedSessionClearsSavedCookies()
+    {
+        var cookies = new CookieContainer();
+        var handler = new TestHttpHandler(cookies, TestHttpHandler.Response(401, "{}"),
+            TestHttpHandler.Response(403, "{}"));
+        using var session = CreateSession(cookies, handler);
+        var store = new MemoryCookieStore();
+        await store.SaveAsync(new ZhihuSessionCookies("expired-token", "device", "csrf"));
+        using var auth = new ZhihuAuthService(session, store);
+        var expired = 0;
+        auth.SessionExpired += (_, _) => expired++;
+
+        Assert.Null(await auth.TryRestoreSessionAsync());
+
+        Assert.False(session.HasAuthToken);
+        Assert.Null(store.Saved);
+        Assert.Null(auth.CurrentUser);
+        Assert.Equal(1, expired);
+    }
+
+    [Fact]
+    public async Task OfflineRestorePreservesSavedCookiesAndPropagatesNetworkFailure()
+    {
+        using var session = CreateSession(new CookieContainer(), new NetworkFailureHandler());
+        var store = new MemoryCookieStore();
+        await store.SaveAsync(new ZhihuSessionCookies("saved-token", "device", "csrf"));
+        using var auth = new ZhihuAuthService(session, store);
+
+        var error = await Assert.ThrowsAsync<ZhihuApiException>(() => auth.TryRestoreSessionAsync());
+
+        Assert.Equal(ZhihuErrorKind.Network, error.Kind);
+        Assert.Equal("saved-token", store.Saved?.Zc0);
+        Assert.Equal("saved-token", session.GetCookie("z_c0"));
+    }
+
+    [Fact]
+    public async Task RestoreTransientRefreshFailurePreservesSavedSession()
+    {
+        var cookies = new CookieContainer();
+        var handler = new TestHttpHandler(cookies, TestHttpHandler.Response(401, "{}"),
+            TestHttpHandler.Response(503, "{}"));
+        using var session = CreateSession(cookies, handler);
+        var store = new MemoryCookieStore();
+        await store.SaveAsync(new ZhihuSessionCookies("saved-token", "device", "csrf"));
+        using var auth = new ZhihuAuthService(session, store);
+        var expired = 0;
+        auth.SessionExpired += (_, _) => expired++;
+
+        var error = await Assert.ThrowsAsync<ZhihuApiException>(() => auth.TryRestoreSessionAsync());
+
+        Assert.Equal(503, error.HttpStatusCode);
+        Assert.Equal("saved-token", store.Saved?.Zc0);
+        Assert.Equal("saved-token", session.GetCookie("z_c0"));
+        Assert.Equal(0, expired);
+    }
+
+    [Theory]
+    [InlineData("z_c0", "rotated-token")]
+    [InlineData("d_c0", "rotated-device")]
+    [InlineData("_xsrf", "rotated-csrf")]
+    public async Task NormalApiCookieRotationRaisesEventAndPersistsCookies(string cookieName, string value)
+    {
+        var cookies = new CookieContainer();
+        var handler = new TestHttpHandler(cookies, TestHttpHandler.Response(200, "{}", "application/json",
+            $"{cookieName}={value}; Path=/; Secure"));
+        using var session = CreateSession(cookies, handler);
+        session.ApplyCookies(new ZhihuSessionCookies("saved-token", "device", "csrf"));
+        var store = new MemoryCookieStore();
+        using var auth = new ZhihuAuthService(session, store);
+        var updates = new List<ZhihuSessionCookies>();
+        session.CookiesUpdated += updates.Add;
+
+        await session.GetJsonAsync("/api/v4/recommend_feeds");
+        await store.SaveCompleted.Task.WaitAsync(TimeSpan.FromSeconds(5));
+
+        var update = Assert.Single(updates);
+        Assert.Equal(session.GetCookie("z_c0"), update.Zc0);
+        Assert.Equal(session.GetCookie("d_c0"), update.Dc0);
+        Assert.Equal(session.GetCookie("_xsrf"), update.Xsrf);
+        Assert.Equal(cookieName == "z_c0" ? value : "saved-token", store.Saved?.Zc0);
+        Assert.Equal(cookieName == "d_c0" ? value : "device", store.Saved?.Dc0);
+        Assert.Equal(cookieName == "_xsrf" ? value : "csrf", store.Saved?.Xsrf);
+    }
+
+    [Fact]
+    public async Task RotationStoreFailureDoesNotFailNormalApiCall()
+    {
+        var cookies = new CookieContainer();
+        var handler = new TestHttpHandler(cookies, TestHttpHandler.Response(200, "{}", "application/json",
+            "z_c0=rotated-token; Path=/; Secure"));
+        using var session = CreateSession(cookies, handler);
+        session.ApplyCookies(new ZhihuSessionCookies("saved-token", "device", "csrf"));
+        var store = new FailingCookieStore();
+        using var auth = new ZhihuAuthService(session, store);
+
+        await session.GetJsonAsync("/api/v4/recommend_feeds");
+        await store.SaveAttempted.Task.WaitAsync(TimeSpan.FromSeconds(5));
+
+        Assert.Equal("rotated-token", session.GetCookie("z_c0"));
+    }
+
+    [Fact]
+    public async Task ConcurrentRotationSavesAreSerializedAndCannotResurrectSignedOutSession()
+    {
+        var cookies = new CookieContainer();
+        var handler = new TestHttpHandler(cookies,
+            TestHttpHandler.Response(200, "{}", "application/json", "z_c0=first-token; Path=/; Secure"),
+            TestHttpHandler.Response(200, "{}", "application/json", "z_c0=second-token; Path=/; Secure"));
+        using var session = CreateSession(cookies, handler);
+        session.ApplyCookies(new ZhihuSessionCookies("saved-token", "device", "csrf"));
+        var store = new DelayedCookieStore();
+        using var auth = new ZhihuAuthService(session, store);
+
+        await session.GetJsonAsync("/api/v4/recommend_feeds");
+        await store.Started.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        await session.GetJsonAsync("/api/v4/recommend_feeds");
+        var signOut = auth.SignOutAsync();
+        Assert.False(signOut.IsCompleted);
+        store.Continue.SetResult();
+        await signOut.WaitAsync(TimeSpan.FromSeconds(5));
+
+        Assert.Equal(1, store.SaveCalls);
+        Assert.Null(store.Saved);
+        Assert.False(session.HasAuthToken);
+    }
+
+    private static async Task AssertEncryptedOAuthFormAsync(TestHttpRequest request, string grantType,
+        long earliestTimestamp, IReadOnlyDictionary<string, string> extraFields)
+    {
+        Assert.NotNull(request.Body);
+        Assert.DoesNotContain("grant_type=", request.Body);
+        var latestTimestamp = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        var signer = new ZhihuZse96Signer();
+        for (var timestamp = earliestTimestamp; timestamp <= latestTimestamp; timestamp++)
+        {
+            var fields = new Dictionary<string, string>
+            {
+                ["client_id"] = "c3cef7c66a1843f8b3a9e6a1e3160e20",
+                ["grant_type"] = grantType,
+                ["timestamp"] = timestamp.ToString(CultureInfo.InvariantCulture),
+                ["source"] = "com.zhihu.web"
+            };
+            fields["signature"] = Convert.ToHexString(HMACSHA1.HashData(
+                Encoding.UTF8.GetBytes("d1b964811afb40118a12068ff74a12f4"),
+                Encoding.UTF8.GetBytes(grantType + fields["client_id"] + fields["source"] + fields["timestamp"])))
+                .ToLowerInvariant();
+            foreach (var pair in extraFields)
+                fields.Add(pair.Key, pair.Value);
+            using var form = new FormUrlEncodedContent(fields);
+            if (signer.EncryptPayload(await form.ReadAsStringAsync()) == request.Body)
+                return;
+        }
+        Assert.Fail("The encrypted OAuth body did not match the expected form fields and HMAC signature.");
+    }
+
     private static ZhihuHttpSession CreateSession(CookieContainer cookies, HttpMessageHandler handler) =>
         new(cookies, new ZhihuZse96Signer(), handler);
 
@@ -228,16 +712,76 @@ public sealed class AuthServiceTests
     private sealed class MemoryCookieStore : IZhihuCookieStore
     {
         internal ZhihuSessionCookies? Saved { get; private set; }
+        internal TaskCompletionSource SaveCompleted { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public Task<ZhihuSessionCookies?> LoadAsync(CancellationToken cancellationToken = default) => Task.FromResult(Saved);
         public Task SaveAsync(ZhihuSessionCookies cookies, CancellationToken cancellationToken = default)
         {
             Saved = cookies;
+            SaveCompleted.TrySetResult();
             return Task.CompletedTask;
         }
         public Task ClearAsync(CancellationToken cancellationToken = default)
         {
             Saved = null;
             return Task.CompletedTask;
+        }
+    }
+
+    private sealed class FailingCookieStore : IZhihuCookieStore
+    {
+        internal TaskCompletionSource SaveAttempted { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public Task<ZhihuSessionCookies?> LoadAsync(CancellationToken cancellationToken = default) =>
+            Task.FromResult<ZhihuSessionCookies?>(null);
+        public Task SaveAsync(ZhihuSessionCookies cookies, CancellationToken cancellationToken = default)
+        {
+            SaveAttempted.TrySetResult();
+            throw new IOException("Simulated cookie store failure.");
+        }
+        public Task ClearAsync(CancellationToken cancellationToken = default) => Task.CompletedTask;
+    }
+
+    private sealed class DelayedCookieStore : IZhihuCookieStore
+    {
+        internal TaskCompletionSource Started { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        internal TaskCompletionSource Continue { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        internal ZhihuSessionCookies? Saved { get; private set; }
+        internal int SaveCalls { get; private set; }
+        public Task<ZhihuSessionCookies?> LoadAsync(CancellationToken cancellationToken = default) => Task.FromResult(Saved);
+        public async Task SaveAsync(ZhihuSessionCookies cookies, CancellationToken cancellationToken = default)
+        {
+            SaveCalls++;
+            Started.TrySetResult();
+            await Continue.Task.WaitAsync(cancellationToken);
+            Saved = cookies;
+        }
+        public Task ClearAsync(CancellationToken cancellationToken = default)
+        {
+            Saved = null;
+            return Task.CompletedTask;
+        }
+    }
+
+    private sealed class CoordinatedRefreshHandler(CookieContainer cookies, bool succeeds) : HttpMessageHandler
+    {
+        internal TaskCompletionSource Started { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        internal TaskCompletionSource Continue { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        internal int RefreshCalls { get; private set; }
+        internal int OAuthCalls { get; private set; }
+
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            if (request.RequestUri!.AbsolutePath == "/api/account/prod/token/refresh")
+            {
+                RefreshCalls++;
+                Started.TrySetResult();
+                await Continue.Task.WaitAsync(cancellationToken);
+                return succeeds ? TestHttpHandler.Response(200, """{"refresh_token":"refresh-token"}""")
+                    : TestHttpHandler.Response(503, "{}");
+            }
+            Assert.Equal("/api/v3/oauth/sign_in", request.RequestUri.AbsolutePath);
+            OAuthCalls++;
+            cookies.SetCookies(request.RequestUri, "z_c0=rotated-token; Path=/; Secure");
+            return TestHttpHandler.Response(200, "{}");
         }
     }
 

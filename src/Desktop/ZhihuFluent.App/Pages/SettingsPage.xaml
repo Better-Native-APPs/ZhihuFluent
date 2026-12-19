@@ -50,11 +50,11 @@
                 </toolkit:SettingsExpander.Items>
             </toolkit:SettingsExpander>
             <TextBlock Text="账号管理" Style="{StaticResource SectionHeaderTextStyle}" />
-            <toolkit:SettingsCard x:Name="AccountCard" Header="尚未登录" Description="无需登录即可浏览热榜">
+            <toolkit:SettingsCard x:Name="AccountCard" Header="我的账号" Description="知乎登录会话">
                 <toolkit:SettingsCard.HeaderIcon><icons:SymbolIcon Symbol="Person" /></toolkit:SettingsCard.HeaderIcon>
                 <StackPanel Orientation="Horizontal" Spacing="8">
-                    <Button x:Name="LoginButton" Content="账号 / 扫码登录" Click="Login_Click" />
-                    <Button x:Name="SignOutButton" Content="退出登录" Visibility="Collapsed" Click="SignOut_Click" />
+                    <Button x:Name="RefreshSessionButton" Content="刷新登录状态" Click="RefreshSession_Click" />
+                    <Button x:Name="SignOutButton" Content="退出并切换账号" Click="SignOut_Click" />
                 </StackPanel>
             </toolkit:SettingsCard>
             <TextBlock Text="通知与托盘" Style="{StaticResource SectionHeaderTextStyle}" />

@@ -9,7 +9,6 @@ using Microsoft.UI.Xaml.Navigation;
 using Windows.Graphics;
 using Windows.System;
 using WinUIEx;
-using ZhihuFluent.App.Dialogs;
 using ZhihuFluent.App.Pages;
 using ZhihuFluent.App.Services;
 using ZhihuKernel.Abstractions.Models;
@@ -28,7 +27,6 @@ public sealed partial class MainWindow : Window
     private XamlRoot? _titleBarRoot;
     private RectInt32[] _titleBarRegions = [];
     private bool _ready;
-    private bool _loginOpen;
 
     public MainWindow()
     {
@@ -52,7 +50,8 @@ public sealed partial class MainWindow : Window
         _notifications.Updated += OnNotificationsUpdated;
         ApplyTheme();
         UpdateSearchSuggestions("");
-        AccountButtonText.Text = _auth.CurrentUser?.Name ?? "登录";
+        AccountButtonText.Text = _auth.CurrentUser?.Name ?? "我的账号";
+        AccountNavItem.Content = _auth.CurrentUser?.Name ?? "我的账号";
         _ready = true;
         NavView.SelectedItem = NavView.MenuItems[0];
     }
@@ -84,7 +83,6 @@ public sealed partial class MainWindow : Window
         AppWindow.Changed -= OnAppWindowChanged;
         AppTitleBar.LayoutUpdated -= OnTitleBarLayoutUpdated;
         if (_titleBarRoot is not null) _titleBarRoot.Changed -= OnTitleBarRootChanged;
-        _notifications.Dispose();
         DisposeTray();
     }
 
@@ -107,34 +105,12 @@ public sealed partial class MainWindow : Window
         });
     }
 
-    public async Task<bool> ShowLoginAsync()
-    {
-        if (_loginOpen || AppRoot.XamlRoot is null) return false;
-        _loginOpen = true;
-        try
-        {
-            var dialog = new LoginDialog { XamlRoot = AppRoot.XamlRoot, RequestedTheme = AppRoot.RequestedTheme };
-            await dialog.ShowAsync();
-            return _auth.IsAuthenticated;
-        }
-        finally { _loginOpen = false; }
-    }
-
-    private async void AccountButton_Click(object sender, RoutedEventArgs args)
-    {
-        if (_auth.IsAuthenticated) SelectSettings();
-        else
-        {
-            try { await ShowLoginAsync(); }
-            catch (Exception ex) { ShowNotice("登录", ex.Message); }
-        }
-    }
+    private void AccountButton_Click(object sender, RoutedEventArgs args) => SelectSettings();
 
     private void OnAuthStateChanged(object? sender, ZhihuUser? user) => DispatcherQueue.TryEnqueue(() =>
     {
-        AccountButtonText.Text = user?.Name ?? "登录";
-        AccountNavItem.Content = user is null ? "登录 / 账号" : $"账号 · {user.Name}";
-        if (ContentFrame.Content is FeedPage feed) feed.OnAuthChanged();
+        AccountButtonText.Text = user?.Name ?? "我的账号";
+        AccountNavItem.Content = user?.Name ?? "我的账号";
     });
 
     private void OnNotificationsUpdated(object? sender, EventArgs args)
@@ -155,20 +131,11 @@ public sealed partial class MainWindow : Window
     private void SelectSettings() => NavView.SelectedItem =
         NavView.FooterMenuItems.OfType<NavigationViewItem>().First(item => (string?)item.Tag == "settings");
 
-    private async void NavView_SelectionChanged(NavigationView sender, NavigationViewSelectionChangedEventArgs args)
+    private void NavView_SelectionChanged(NavigationView sender, NavigationViewSelectionChangedEventArgs args)
     {
         if (!_ready || args.SelectedItemContainer?.Tag is not string tag) return;
         SetReaderBack(false);
-        if (tag == "account")
-        {
-            if (_auth.IsAuthenticated) ContentFrame.Navigate(typeof(SettingsPage));
-            else
-            {
-                try { await ShowLoginAsync(); }
-                catch (Exception ex) { ShowNotice("登录", ex.Message); }
-            }
-        }
-        else if (tag == "settings") ContentFrame.Navigate(typeof(SettingsPage));
+        if (tag is "account" or "settings") ContentFrame.Navigate(typeof(SettingsPage));
         else if (tag == "notifications") ContentFrame.Navigate(typeof(NotificationsPage));
         else ContentFrame.Navigate(typeof(FeedPage), new FeedNavigationRequest(tag));
     }

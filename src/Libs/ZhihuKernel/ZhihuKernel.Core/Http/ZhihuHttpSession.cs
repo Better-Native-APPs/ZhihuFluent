@@ -1,4 +1,5 @@
 using System.Net;
+using System.Net.Http.Headers;
 using System.Text;
 using System.Text.Json;
 using ZhihuKernel.Abstractions;
@@ -9,13 +10,15 @@ namespace ZhihuKernel.Core.Http;
 
 public sealed class ZhihuHttpSession : IDisposable
 {
-    public const string UserAgent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
+    public const string UserAgent = ZhihuClientConstants.DefaultUserAgent;
     private static readonly Uri WebRoot = new("https://www.zhihu.com/");
     private readonly HttpClient _client;
     private readonly ZhihuZse96Signer _signer;
     private readonly SemaphoreSlim _anonymousCookieGate = new(1, 1);
     public CookieContainer Cookies { get; }
     public bool HasAuthToken => !string.IsNullOrWhiteSpace(GetCookie("z_c0"));
+    public event Action<ZhihuSessionCookies>? CookiesUpdated;
+    public Func<CancellationToken, Task<bool>>? SessionRefresher { get; set; }
 
     public ZhihuHttpSession() : this(new CookieContainer(), new ZhihuZse96Signer()) { }
 
@@ -53,6 +56,16 @@ public sealed class ZhihuHttpSession : IDisposable
                 AddCookie(pair.Key, pair.Value);
     }
 
+    public void MergeCookies(ZhihuSessionCookies cookies)
+    {
+        AddCookie("z_c0", cookies.Zc0);
+        AddCookie("d_c0", cookies.Dc0);
+        AddCookie("_xsrf", cookies.Xsrf);
+        if (cookies.Extra is not null)
+            foreach (var pair in cookies.Extra)
+                AddCookie(pair.Key, pair.Value);
+    }
+
     public void AddCookie(string name, string value)
     {
         if (!string.IsNullOrEmpty(value))
@@ -66,34 +79,36 @@ public sealed class ZhihuHttpSession : IDisposable
     }
 
     public async Task<JsonElement> GetJsonAsync(string url, CancellationToken cancellationToken = default,
-        IReadOnlyDictionary<string, string>? headers = null) =>
-        ParseJson(await SendAsync(HttpMethod.Get, url, null, null, headers, cancellationToken).ConfigureAwait(false));
+        IReadOnlyDictionary<string, string>? headers = null, bool signFirst = false) =>
+        ParseJson(await SendAsync(HttpMethod.Get, url, null, null, headers, cancellationToken, signFirst).ConfigureAwait(false));
 
     public Task<string> GetStringAsync(string url, CancellationToken cancellationToken = default,
-        IReadOnlyDictionary<string, string>? headers = null) =>
-        SendAsync(HttpMethod.Get, url, null, null, headers, cancellationToken);
+        IReadOnlyDictionary<string, string>? headers = null, bool signFirst = false) =>
+        SendAsync(HttpMethod.Get, url, null, null, headers, cancellationToken, signFirst);
 
     public async Task<JsonElement> PostJsonAsync(string url, object? payload, CancellationToken cancellationToken = default,
-        IReadOnlyDictionary<string, string>? headers = null) =>
+        IReadOnlyDictionary<string, string>? headers = null, bool signFirst = false) =>
         ParseJson(await SendAsync(HttpMethod.Post, url, JsonSerializer.Serialize(payload),
-            "application/json", headers, cancellationToken).ConfigureAwait(false));
+            "application/json", headers, cancellationToken, signFirst).ConfigureAwait(false));
 
     public Task<string> PostStringAsync(string url, string body, string contentType,
-        CancellationToken cancellationToken = default, IReadOnlyDictionary<string, string>? headers = null) =>
-        SendAsync(HttpMethod.Post, url, body, contentType, headers, cancellationToken);
+        CancellationToken cancellationToken = default, IReadOnlyDictionary<string, string>? headers = null,
+        bool signFirst = false, bool allowRefresh = true) =>
+        SendAsync(HttpMethod.Post, url, body, contentType, headers, cancellationToken, signFirst, allowRefresh);
 
     public async Task<JsonElement> PutJsonAsync(string url, object? payload, CancellationToken cancellationToken = default,
-        IReadOnlyDictionary<string, string>? headers = null) =>
+        IReadOnlyDictionary<string, string>? headers = null, bool signFirst = false) =>
         ParseJson(await SendAsync(HttpMethod.Put, url, JsonSerializer.Serialize(payload),
-            "application/json", headers, cancellationToken).ConfigureAwait(false));
+            "application/json", headers, cancellationToken, signFirst).ConfigureAwait(false));
 
     public async Task<JsonElement> PostFormAsync(string url, IReadOnlyDictionary<string, string> fields,
-        CancellationToken cancellationToken = default, IReadOnlyDictionary<string, string>? headers = null)
+        CancellationToken cancellationToken = default, IReadOnlyDictionary<string, string>? headers = null,
+        bool signFirst = false)
     {
         using var content = new FormUrlEncodedContent(fields);
         var body = await content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
         return ParseJson(await SendAsync(HttpMethod.Post, url, body,
-            "application/x-www-form-urlencoded", headers, cancellationToken).ConfigureAwait(false));
+            "application/x-www-form-urlencoded", headers, cancellationToken, signFirst).ConfigureAwait(false));
     }
 
     public async Task DeleteAsync(string url, CancellationToken cancellationToken = default) =>
@@ -108,22 +123,31 @@ public sealed class ZhihuHttpSession : IDisposable
         {
             if (GetCookie("d_c0").Length > 0)
                 return;
+            ZhihuApiException? challenge = null;
             try
             {
                 await GetStringAsync("/signin", cancellationToken).ConfigureAwait(false);
             }
             catch (ZhihuApiException ex) when (ex.Kind != ZhihuErrorKind.RiskControlChallenge) { }
-            try
+            catch (ZhihuApiException ex) { challenge = ex; }
+            if (challenge is null)
             {
-                await PostStringAsync("/udid", "{}", "application/json", cancellationToken).ConfigureAwait(false);
+                try
+                {
+                    await PostStringAsync("/udid", "{}", "application/json", cancellationToken).ConfigureAwait(false);
+                }
+                catch (ZhihuApiException ex) when (ex.Kind != ZhihuErrorKind.RiskControlChallenge) { }
+                catch (ZhihuApiException ex) { challenge = ex; }
             }
-            catch (ZhihuApiException ex) when (ex.Kind != ZhihuErrorKind.RiskControlChallenge) { }
+            if (challenge is not null)
+                throw challenge;
         }
         finally { _anonymousCookieGate.Release(); }
     }
 
     private async Task<string> SendAsync(HttpMethod method, string url, string? body, string? contentType,
-        IReadOnlyDictionary<string, string>? headers, CancellationToken cancellationToken)
+        IReadOnlyDictionary<string, string>? headers, CancellationToken cancellationToken, bool signFirst = false,
+        bool allowRefresh = true)
     {
         var uri = new Uri(WebRoot, url);
         if (uri.Scheme != Uri.UriSchemeHttps ||
@@ -135,9 +159,9 @@ public sealed class ZhihuHttpSession : IDisposable
              uri.AbsolutePath.StartsWith("/api/v3/", StringComparison.Ordinal));
         try
         {
-            if (webApi && GetCookie("d_c0").Length == 0)
-                await EnsureAnonymousCookiesAsync(cancellationToken).ConfigureAwait(false);
-            for (var attempt = 0; attempt < 2; attempt++)
+            var refreshed = false;
+            var signatureRetried = false;
+            while (true)
             {
                 using var request = new HttpRequestMessage(method, uri);
                 request.Headers.TryAddWithoutValidation("User-Agent", UserAgent);
@@ -160,15 +184,38 @@ public sealed class ZhihuHttpSession : IDisposable
                         request.Headers.TryAddWithoutValidation(pair.Key, pair.Value);
                     }
                 if (body is not null)
-                    request.Content = new StringContent(body, Encoding.UTF8, contentType!);
-                if (attempt == 1)
+                {
+                    request.Content = new StringContent(body, Encoding.UTF8);
+                    request.Content.Headers.ContentType = MediaTypeHeaderValue.Parse(contentType!);
+                    request.Content.Headers.ContentType.CharSet ??= "utf-8";
+                }
+                var dc0 = GetCookie("d_c0");
+                var signed = signatureRetried || (uri.Host == "www.zhihu.com" && dc0.Length > 0 &&
+                    (signFirst || (webApi && HasAuthToken && method == HttpMethod.Get)));
+                if (signed)
                 {
                     request.Headers.Remove("x-zse-93");
                     request.Headers.TryAddWithoutValidation("x-zse-93", ZhihuZse96Signer.Zse93);
-                    request.Headers.TryAddWithoutValidation("x-zse-96", _signer.SignUrl(uri.AbsoluteUri, GetCookie("d_c0"), body));
+                    request.Headers.Remove("x-zse-96");
+                    request.Headers.TryAddWithoutValidation("x-zse-96", _signer.SignUrl(uri.AbsoluteUri, dc0, body));
                 }
+                var before = (GetCookie("z_c0"), GetCookie("d_c0"), GetCookie("_xsrf"));
                 using var response = await _client.SendAsync(request, cancellationToken).ConfigureAwait(false);
+                if (HasAuthToken && before != (GetCookie("z_c0"), GetCookie("d_c0"), GetCookie("_xsrf")))
+                    CookiesUpdated?.Invoke(ExportCookies());
                 var text = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
+                if (response.StatusCode == HttpStatusCode.Unauthorized && allowRefresh &&
+                    HasAuthToken && SessionRefresher is { } refresher && !refreshed)
+                {
+                    // Another in-flight request may already have refreshed the token.
+                    var ok = before.Item1 != GetCookie("z_c0") ||
+                        await refresher(cancellationToken).ConfigureAwait(false);
+                    if (ok)
+                    {
+                        refreshed = true;
+                        continue;
+                    }
+                }
                 var (code, message, hasError, redirect) = ReadError(text);
                 var challenged = uri.AbsolutePath.Contains("/account/unhuman", StringComparison.Ordinal) ||
                     response.RequestMessage?.RequestUri?.AbsolutePath.Contains("/account/unhuman", StringComparison.Ordinal) == true ||
@@ -183,14 +230,16 @@ public sealed class ZhihuHttpSession : IDisposable
                 }
                 var safeRejection = code == 10003 ||
                     (method == HttpMethod.Get && message.Contains("请求参数异常", StringComparison.Ordinal));
-                if (attempt == 0 && webApi && response.StatusCode == HttpStatusCode.Forbidden &&
+                if (!signed && !signatureRetried && webApi && response.StatusCode == HttpStatusCode.Forbidden &&
                     safeRejection && !challenged && code != 40352)
+                {
+                    signatureRetried = true;
                     continue;
+                }
                 if (!response.IsSuccessStatusCode || hasError || challenged)
                     throw MapError((int)response.StatusCode, code, message, challenged, redirect);
                 return text;
             }
-            throw new InvalidOperationException("The signature retry was exhausted.");
         }
         catch (HttpRequestException ex)
         {

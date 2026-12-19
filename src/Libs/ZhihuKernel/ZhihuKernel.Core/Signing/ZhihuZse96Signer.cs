@@ -46,9 +46,19 @@ public sealed class ZhihuZse96Signer
         return "2.0_" + Encrypt(digest);
     }
 
-    private static string Encrypt(string digest)
+    public string EncryptPayload(string text) => Encrypt(text);
+
+    private static string Encrypt(string text)
     {
-        var input = Encoding.ASCII.GetBytes(Uri.EscapeDataString(digest));
+        ArgumentNullException.ThrowIfNull(text);
+        // encodeURIComponent also preserves these characters beyond RFC 3986's unreserved set.
+        var escaped = Uri.EscapeDataString(text)
+            .Replace("%21", "!", StringComparison.Ordinal)
+            .Replace("%27", "'", StringComparison.Ordinal)
+            .Replace("%28", "(", StringComparison.Ordinal)
+            .Replace("%29", ")", StringComparison.Ordinal)
+            .Replace("%2A", "*", StringComparison.Ordinal);
+        var input = Encoding.ASCII.GetBytes(escaped);
         var padding = 16 - (input.Length + 2) % 16;
         var plain = new byte[input.Length + 2 + padding];
         plain[0] = 210;
@@ -62,6 +72,9 @@ public sealed class ZhihuZse96Signer
                 mixed[i] = (byte)(plain[offset + i] ^ (offset == 0 ? Key16[i] ^ 42 : cipher[offset - 16 + i]));
             EncryptBlock(mixed, cipher.AsSpan(offset, 16));
         }
+
+        if (cipher.Length % 3 != 0)
+            Array.Resize(ref cipher, cipher.Length + 3 - cipher.Length % 3);
 
         var output = new StringBuilder(cipher.Length / 3 * 4);
         var index = 0;
