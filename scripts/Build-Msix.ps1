@@ -319,13 +319,15 @@ if ($PackageDelivery) {
     [IO.File]::WriteAllText($metaPath, ($metaObj | ConvertTo-Json -Depth 6) + "`r`n", $utf8NoBom)
     $metaSha = (Get-FileHash -LiteralPath $metaPath -Algorithm SHA256).Hash.ToLowerInvariant()
 
+    $utf8Bom = New-Object System.Text.UTF8Encoding($true)
     $localReleaseSrc = Join-Path $PSScriptRoot 'local-release'
     Copy-Item -LiteralPath (Join-Path $localReleaseSrc '安装 ZhihuFluent.cmd') -Destination (Join-Path $deliveryDir '安装 ZhihuFluent.cmd') -Force
-    Copy-Item -LiteralPath (Join-Path $localReleaseSrc 'Trust-Certificate.ps1') -Destination (Join-Path $deliveryDir 'Trust-Certificate.ps1') -Force
+    $trustText = Get-Content -LiteralPath (Join-Path $localReleaseSrc 'Trust-Certificate.ps1') -Encoding UTF8 -Raw
+    [IO.File]::WriteAllText((Join-Path $deliveryDir 'Trust-Certificate.ps1'), $trustText, $utf8Bom)
 
     $wizardText = Get-Content -LiteralPath (Join-Path $localReleaseSrc 'Install-ZhihuFluent.ps1') -Encoding UTF8 -Raw
     $wizardText = $wizardText.Replace('__MANIFEST_SHA256__', $metaSha)
-    [IO.File]::WriteAllText((Join-Path $deliveryDir 'Install-ZhihuFluent.ps1'), $wizardText, $utf8NoBom)
+    [IO.File]::WriteAllText((Join-Path $deliveryDir 'Install-ZhihuFluent.ps1'), $wizardText, $utf8Bom)
 
     $zipPath = Join-Path $out "$deliveryName.zip"
     if (Test-Path -LiteralPath $zipPath) { Remove-Item -LiteralPath $zipPath -Force }

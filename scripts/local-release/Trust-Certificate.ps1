@@ -1,4 +1,4 @@
-[CmdletBinding()]
+﻿[CmdletBinding()]
 param(
     [Parameter(Mandatory)] [string]$CertPath,
     [Parameter(Mandatory)] [string]$ExpectedSha256,
