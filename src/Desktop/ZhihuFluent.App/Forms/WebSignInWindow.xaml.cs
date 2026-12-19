@@ -20,10 +20,14 @@ public sealed partial class WebSignInWindow : Window
     private readonly AppSettingsService _settings;
     private readonly string _initialUrl;
     private readonly bool _clearWebCookies;
+    private readonly bool _challengeOnly;
     private readonly CancellationTokenSource _lifetime = new();
     private WebView2? _webView;
     private DispatcherTimer? _pollTimer;
     private string? _failedCookieState;
+    private string? _lastClearanceCookieHeader;
+    private bool _sawChallengePage;
+    private bool _clearanceDelivered;
     private bool _started;
     private bool _initializing;
     private bool _checking;
@@ -31,15 +35,23 @@ public sealed partial class WebSignInWindow : Window
     private bool _closed;
 
     public event EventHandler<ZhihuUser>? Authenticated;
+    public event EventHandler<string>? ClearanceCookiesCaptured;
 
-    public WebSignInWindow(IZhihuClient client, AppSettingsService settings, string? initialUrl = null, bool clearWebCookies = false)
+    public WebSignInWindow(IZhihuClient client, AppSettingsService settings, string? initialUrl = null,
+        bool clearWebCookies = false, bool challengeOnly = false)
     {
         _client = client;
         _settings = settings;
         _initialUrl = string.IsNullOrWhiteSpace(initialUrl) ? DefaultSignInUrl : initialUrl;
         _clearWebCookies = clearWebCookies;
+        _challengeOnly = challengeOnly;
+        _sawChallengePage = _initialUrl.Contains("/account/unhuman", StringComparison.OrdinalIgnoreCase);
 
         InitializeComponent();
+        Title = _challengeOnly ? "知阅 · 知乎安全验证" : "知阅 · 网页辅助登录";
+        TitleBarHintText.Text = _challengeOnly
+            ? "完成一次人机验证后将自动返回客户端继续扫码登录"
+            : "完成登录后将自动同步账号并返回客户端";
         SystemBackdrop = new MicaBackdrop();
         ExtendsContentIntoTitleBar = true;
         SetTitleBar(TitleBarArea);
@@ -118,7 +130,7 @@ public sealed partial class WebSignInWindow : Window
             webView.CoreWebView2.Settings.IsStatusBarEnabled = false;
             if (_clearWebCookies)
             {
-                foreach (var c in await webView.CoreWebView2.CookieManager.GetCookiesAsync("https://www.zhihu.com"))
+                foreach (var c in await webView.CoreWebView2.CookieManager.GetCookiesAsync(""))
                 {
                     if (IsZhihuDomain(c.Domain))
                         webView.CoreWebView2.CookieManager.DeleteCookie(c);
@@ -127,7 +139,7 @@ public sealed partial class WebSignInWindow : Window
             webView.CoreWebView2.NewWindowRequested += OnNewWindowRequested;
             webView.NavigationCompleted += OnNavigationCompleted;
 
-            LoadingStatusText.Text = "正在加载知乎页面…";
+            LoadingStatusText.Text = _challengeOnly ? "正在打开知乎安全验证…" : "正在加载知乎登录页…";
             webView.CoreWebView2.Navigate(_initialUrl);
             StartPolling();
         }
@@ -169,6 +181,10 @@ public sealed partial class WebSignInWindow : Window
             return;
         }
 
+        var currentUrl = sender.CoreWebView2?.Source ?? "";
+        if (currentUrl.Contains("/account/unhuman", StringComparison.OrdinalIgnoreCase))
+            _sawChallengePage = true;
+
         if (!_completing)
             NoticeBar.IsOpen = false;
         await CheckForSignInAsync(retry: false);
@@ -178,7 +194,7 @@ public sealed partial class WebSignInWindow : Window
     {
         if (_closed || _completing) return;
         StopPolling();
-        _pollTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(900) };
+        _pollTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(750) };
         _pollTimer.Tick += OnPollTick;
         _pollTimer.Start();
     }
@@ -200,49 +216,80 @@ public sealed partial class WebSignInWindow : Window
         var token = _lifetime.Token;
         try
         {
-            var cookies = await _webView.CoreWebView2.CookieManager.GetCookiesAsync("https://www.zhihu.com");
+            var currentUrl = _webView.CoreWebView2.Source ?? "";
+            if (currentUrl.Contains("/account/unhuman", StringComparison.OrdinalIgnoreCase))
+                _sawChallengePage = true;
+
+            // Query all cookies (empty URI) and filter to *.zhihu.com so nothing on zhihu.com / www.zhihu.com / captcha.zhihu.com is missed.
+            var cookies = await _webView.CoreWebView2.CookieManager.GetCookiesAsync("");
             if (_closed || token.IsCancellationRequested) return;
 
             var zhihuCookies = cookies
                 .Where(c => IsZhihuDomain(c.Domain) && !string.IsNullOrWhiteSpace(c.Name) && !string.IsNullOrEmpty(c.Value))
                 .GroupBy(c => c.Name, StringComparer.OrdinalIgnoreCase)
-                .Select(g => g.First())
+                .Select(g => g.OrderByDescending(c => c.Domain.Equals("www.zhihu.com", StringComparison.OrdinalIgnoreCase) ? 1 : 0).First())
                 .ToList();
 
-            var zc0 = zhihuCookies.FirstOrDefault(c => c.Name.Equals("z_c0", StringComparison.OrdinalIgnoreCase))?.Value;
-            if (string.IsNullOrWhiteSpace(zc0)) return;
+            if (zhihuCookies.Count == 0) return;
 
             var cookieHeader = string.Join("; ", zhihuCookies.Select(c => $"{c.Name}={c.Value}"));
-            var cookieState = string.Join(";", zhihuCookies
-                .OrderBy(c => c.Name, StringComparer.OrdinalIgnoreCase)
-                .Select(c => $"{c.Name}={c.Value}"));
-            if (!retry && string.Equals(cookieState, _failedCookieState, StringComparison.Ordinal))
+            var hasClearance = zhihuCookies.Any(c =>
+                c.Name.Equals("BEC", StringComparison.OrdinalIgnoreCase) ||
+                c.Name.Equals("captcha_ticket_v2", StringComparison.OrdinalIgnoreCase) ||
+                c.Name.Equals("d_c0", StringComparison.OrdinalIgnoreCase));
+            if (hasClearance)
+                _lastClearanceCookieHeader = cookieHeader;
+
+            // Priority 1: User completed full sign-in (z_c0 present) -> hand straight off to MainWindow.
+            var zc0 = zhihuCookies.FirstOrDefault(c => c.Name.Equals("z_c0", StringComparison.OrdinalIgnoreCase))?.Value;
+            if (!string.IsNullOrWhiteSpace(zc0))
+            {
+                var cookieState = string.Join(";", zhihuCookies
+                    .OrderBy(c => c.Name, StringComparer.OrdinalIgnoreCase)
+                    .Select(c => $"{c.Name}={c.Value}"));
+                if (!retry && string.Equals(cookieState, _failedCookieState, StringComparison.Ordinal))
+                    return;
+
+                _completing = true;
+                StopPolling();
+                RefreshButton.IsEnabled = false;
+                NoticeBar.IsOpen = false;
+                LoadingStatusText.Text = "检测到已登录，正在同步账号信息…";
+                LoadingOverlay.Visibility = Visibility.Visible;
+
+                try
+                {
+                    var user = await _client.Auth.CompleteWebSignInAsync(cookieHeader, token);
+                    if (_closed || token.IsCancellationRequested) return;
+                    DestroyWebView();
+                    Authenticated?.Invoke(this, user);
+                    Close();
+                }
+                catch (Exception) when (_closed || token.IsCancellationRequested) { }
+                catch (Exception ex)
+                {
+                    _failedCookieState = cookieState;
+                    _completing = false;
+                    LoadingOverlay.Visibility = Visibility.Collapsed;
+                    RefreshButton.IsEnabled = true;
+                    ShowNotice($"账号同步失败，请稍后重试。{ex.Message}", InfoBarSeverity.Error, canRetry: true);
+                    StartPolling();
+                }
                 return;
-
-            _completing = true;
-            StopPolling();
-            RefreshButton.IsEnabled = false;
-            NoticeBar.IsOpen = false;
-            LoadingStatusText.Text = "检测到已登录，正在同步账号信息…";
-            LoadingOverlay.Visibility = Visibility.Visible;
-
-            try
-            {
-                var user = await _client.Auth.CompleteWebSignInAsync(cookieHeader, token);
-                if (_closed || token.IsCancellationRequested) return;
-                DestroyWebView();
-                Authenticated?.Invoke(this, user);
-                Close();
             }
-            catch (Exception) when (_closed || token.IsCancellationRequested) { }
-            catch (Exception ex)
+
+            // Priority 2: Challenge-only mode — user finished /account/unhuman and Zhihu redirected away with clearance cookies.
+            if (_challengeOnly && _sawChallengePage && !_clearanceDelivered && hasClearance &&
+                Uri.TryCreate(currentUrl, UriKind.Absolute, out var parsedUri) &&
+                IsZhihuDomain(parsedUri.Host) &&
+                !parsedUri.AbsolutePath.Contains("/account/unhuman", StringComparison.OrdinalIgnoreCase))
             {
-                _failedCookieState = cookieState;
-                _completing = false;
-                LoadingOverlay.Visibility = Visibility.Collapsed;
-                RefreshButton.IsEnabled = true;
-                ShowNotice($"账号同步失败，请稍后重试。{ex.Message}", InfoBarSeverity.Error, canRetry: true);
-                StartPolling();
+                _clearanceDelivered = true;
+                _completing = true;
+                StopPolling();
+                DestroyWebView();
+                ClearanceCookiesCaptured?.Invoke(this, cookieHeader);
+                Close();
             }
         }
         catch (Exception) when (_closed || token.IsCancellationRequested) { }
@@ -330,5 +377,12 @@ public sealed partial class WebSignInWindow : Window
         StopPolling();
         DestroyWebView();
         _lifetime.Dispose();
+
+        // Even if the user closed manually after passing verification, pass captured clearance cookies back.
+        if (!_clearanceDelivered && !string.IsNullOrWhiteSpace(_lastClearanceCookieHeader))
+        {
+            _clearanceDelivered = true;
+            ClearanceCookiesCaptured?.Invoke(this, _lastClearanceCookieHeader);
+        }
     }
 }

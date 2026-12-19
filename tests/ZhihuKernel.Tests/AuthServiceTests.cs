@@ -262,6 +262,46 @@ public sealed class AuthServiceTests
     }
 
     [Fact]
+    public async Task PreLoginClearanceCookiesAreSeededIntoQrSessionAndExtractJsonCookieObject()
+    {
+        var loginCookies = new CookieContainer();
+        var loginHandler = new TestHttpHandler(loginCookies,
+            TestHttpHandler.Response(200, """{"script":[]}"""),
+            TestHttpHandler.Response(200, """{"token":"qr-tok","link":"https://www.zhihu.com/account/scan/login/qr-tok"}"""),
+            TestHttpHandler.Response(200, """{"user_id":42,"cookie":{"z_c0":"cookie-map-zc0"}}"""));
+        var mainCookies = new CookieContainer();
+        var mainHandler = new TestHttpHandler(mainCookies, TestHttpHandler.Response(200, MeResponse));
+        using var session = CreateSession(mainCookies, mainHandler);
+        var store = new MemoryCookieStore();
+        using var auth = new ZhihuAuthService(session, store, () => CreateSession(loginCookies, loginHandler));
+
+        auth.ApplyPreLoginCookies("d_c0=pre-device; _xsrf=pre-csrf; BEC=clearance,token; captcha_ticket_v2=ticket; z_c0=ignored");
+        var qr = await auth.CreateQrLoginAsync();
+        var poll = await auth.PollQrLoginAsync(qr);
+
+        Assert.Equal(QrScanStatus.Confirmed, poll.Status);
+        Assert.Equal("cookie-map-zc0", store.Saved?.Zc0);
+        Assert.Equal("pre-device", store.Saved?.Dc0);
+        Assert.Equal("/api/v3/account/api/login/qrcode", loginHandler.Requests[1].Uri.AbsolutePath);
+        Assert.Equal("/api/v3/account/api/login/qrcode/qr-tok/scan_info", loginHandler.Requests[2].Uri.AbsolutePath);
+    }
+
+    [Fact]
+    public async Task CompleteWebSignInToleratesCommaContainingExtraCookies()
+    {
+        var cookies = new CookieContainer();
+        var handler = new TestHttpHandler(cookies, TestHttpHandler.Response(200, MeResponse));
+        using var session = CreateSession(cookies, handler);
+        var store = new MemoryCookieStore();
+        using var auth = new ZhihuAuthService(session, store);
+
+        var user = await auth.CompleteWebSignInAsync("z_c0=web-token; d_c0=device; _xsrf=csrf; BEC=abc,def; Hm_lvt_1=1700000000,1700000001");
+
+        Assert.Equal("user-id", user.Id);
+        Assert.Equal("web-token", store.Saved?.Zc0);
+    }
+
+    [Fact]
     public async Task CompleteWebSignInRejectsMissingAuthTokenWithoutNetworkCalls()
     {
         var cookies = new CookieContainer();

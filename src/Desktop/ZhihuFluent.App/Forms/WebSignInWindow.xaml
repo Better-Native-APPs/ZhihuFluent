@@ -30,7 +30,8 @@
                 </Border>
                 <TextBlock Text="网页辅助登录" FontSize="13" FontWeight="SemiBold" VerticalAlignment="Center" />
             </StackPanel>
-            <TextBlock Grid.Column="1"
+            <TextBlock x:Name="TitleBarHintText"
+                       Grid.Column="1"
                        Text="完成登录或安全验证后将自动同步并返回应用"
                        FontSize="12"
                        VerticalAlignment="Center"

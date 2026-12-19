@@ -68,8 +68,26 @@ public sealed class ZhihuHttpSession : IDisposable
 
     public void AddCookie(string name, string value)
     {
-        if (!string.IsNullOrEmpty(value))
-            Cookies.Add(new Cookie(name, value, "/", ".zhihu.com") { Secure = true });
+        if (string.IsNullOrWhiteSpace(name) || string.IsNullOrEmpty(value))
+            return;
+        name = name.Trim();
+        var sanitized = value.Trim();
+        if (sanitized.Contains('\r') || sanitized.Contains('\n'))
+            return;
+        // .NET CookieContainer rejects unquoted commas or semicolons in cookie values (common in BEC/analytics cookies).
+        if ((sanitized.Contains(',') || sanitized.Contains(';')) &&
+            !(sanitized.Length >= 2 && sanitized[0] == '"' && sanitized[^1] == '"'))
+        {
+            sanitized = "\"" + sanitized.Replace("\"", "", StringComparison.Ordinal) + "\"";
+        }
+        try
+        {
+            Cookies.Add(new Cookie(name, sanitized, "/", ".zhihu.com") { Secure = true });
+        }
+        catch (CookieException)
+        {
+            // Ignore malformed non-essential third-party cookies instead of aborting sign-in.
+        }
     }
 
     public void ClearCookies()
@@ -172,6 +190,12 @@ public sealed class ZhihuHttpSession : IDisposable
                     request.Headers.TryAddWithoutValidation("sec-ch-ua", "\"Chromium\";v=\"131\", \"Google Chrome\";v=\"131\", \"Not_A Brand\";v=\"24\"");
                     request.Headers.TryAddWithoutValidation("sec-ch-ua-mobile", "?0");
                     request.Headers.TryAddWithoutValidation("sec-ch-ua-platform", "\"Windows\"");
+                    if (webApi)
+                    {
+                        request.Headers.TryAddWithoutValidation("sec-fetch-dest", "empty");
+                        request.Headers.TryAddWithoutValidation("sec-fetch-mode", "cors");
+                        request.Headers.TryAddWithoutValidation("sec-fetch-site", "same-origin");
+                    }
                 }
                 request.Headers.Referrer = WebRoot;
                 var xsrf = GetCookie("_xsrf");

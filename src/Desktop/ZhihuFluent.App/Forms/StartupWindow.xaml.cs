@@ -1,4 +1,6 @@
 using System.Runtime.InteropServices;
+using System.Security.Cryptography;
+using System.Text;
 using FluentSymbol = FluentIcons.Common.Symbol;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.UI.Windowing;
@@ -180,9 +182,14 @@ public sealed partial class StartupWindow : Window
         }
     }
 
+    private static readonly string ClearancePath = Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+        "ZhihuFluent", "clearance.dat");
+
     private void EnterNativeSignIn(string? notice = null)
     {
         if (_closed) return;
+        LoadSavedClearanceCookies();
         RestoreProgress.IsActive = false;
         RestorePanel.Visibility = Visibility.Collapsed;
         SignInPanel.Visibility = Visibility.Visible;
@@ -191,6 +198,32 @@ public sealed partial class StartupWindow : Window
         else
             ClearMessage();
         _ = StartQrFlowAsync();
+    }
+
+    private void LoadSavedClearanceCookies()
+    {
+        try
+        {
+            if (!File.Exists(ClearancePath)) return;
+            var encrypted = File.ReadAllBytes(ClearancePath);
+            var raw = Encoding.UTF8.GetString(ProtectedData.Unprotect(encrypted, null, DataProtectionScope.CurrentUser));
+            if (!string.IsNullOrWhiteSpace(raw))
+                _client.Auth.ApplyPreLoginCookies(raw);
+        }
+        catch { }
+    }
+
+    private static void SaveClearanceCookies(string rawCookieHeader)
+    {
+        try
+        {
+            if (string.IsNullOrWhiteSpace(rawCookieHeader)) return;
+            var dir = Path.GetDirectoryName(ClearancePath);
+            if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
+            var encrypted = ProtectedData.Protect(Encoding.UTF8.GetBytes(rawCookieHeader), null, DataProtectionScope.CurrentUser);
+            File.WriteAllBytes(ClearancePath, encrypted);
+        }
+        catch { }
     }
 
     private void ModeSelector_SelectionChanged(SelectorBar sender, SelectorBarSelectionChangedEventArgs args)
@@ -433,16 +466,42 @@ public sealed partial class StartupWindow : Window
         var token = cts.Token;
 
         QrMaskContainer.Visibility = Visibility.Collapsed;
+        QrCodeImage.Source = null;
         QrLoadingPanel.Visibility = Visibility.Visible;
         QrLoadingRing.IsActive = true;
         RefreshQrButton.IsEnabled = false;
-        QrStatusCaption.Text = "正在生成登录二维码…";
+        QrStatusCaption.Text = "正在获取登录二维码…";
 
         try
         {
             var session = await _client.Auth.CreateQrLoginAsync(token);
             if (_closed || token.IsCancellationRequested) return;
             _qrSession = session;
+
+            // Pre-flight scan_info check BEFORE revealing the QR image so the user never scans
+            // a QR code whose polling session is blocked by 40352 anti-crawl verification.
+            var initialPoll = await _client.Auth.PollQrLoginAsync(session, token);
+            if (_closed || token.IsCancellationRequested) return;
+
+            if (initialPoll.Status == QrScanStatus.Confirmed && initialPoll.User is not null)
+            {
+                StopQrFlow();
+                Authenticated?.Invoke(this, initialPoll.User);
+                return;
+            }
+            if (initialPoll.Status == QrScanStatus.RiskBlocked)
+            {
+                _pendingChallengeUrl = initialPoll.RedirectUrl;
+                ShowQrMask(FluentSymbol.ShieldTask, "当前网络需完成一次安全验证", "完成安全验证", opensWeb: true);
+                QrStatusCaption.Text = "验证通过后将自动展示可扫码二维码";
+                return;
+            }
+            if (initialPoll.Status == QrScanStatus.Expired)
+            {
+                ShowQrMask(FluentSymbol.Clock, "二维码已失效，请重新获取", "重新获取", opensWeb: false);
+                QrStatusCaption.Text = "点击刷新获取新的二维码";
+                return;
+            }
 
             var pngBytes = RenderQrPng(session.LoginLink);
             QrCodeImage.Source = await BitmapImageFactory.FromBytesAsync(pngBytes);
@@ -459,8 +518,8 @@ public sealed partial class StartupWindow : Window
         catch (ZhihuApiException ex) when (ex.Kind == ZhihuErrorKind.RiskControlChallenge)
         {
             _pendingChallengeUrl = ex.RedirectUrl;
-            ShowQrMask(FluentSymbol.ShieldTask, "当前网络需要完成安全验证", "前往安全验证", opensWeb: true);
-            QrStatusCaption.Text = "完成验证后即可自动同步登录";
+            ShowQrMask(FluentSymbol.ShieldTask, "当前网络需完成一次安全验证", "完成安全验证", opensWeb: true);
+            QrStatusCaption.Text = "验证通过后将自动展示可扫码二维码";
         }
         catch (Exception) when (!_closed && !token.IsCancellationRequested)
         {
@@ -480,9 +539,10 @@ public sealed partial class StartupWindow : Window
 
     private async Task PollQrLoopAsync(QrLoginSession session, CancellationToken token)
     {
+        var scanned = false;
         while (!_closed && !token.IsCancellationRequested)
         {
-            await Task.Delay(TimeSpan.FromSeconds(2.5), token);
+            await Task.Delay(TimeSpan.FromMilliseconds(scanned ? 800 : 1400), token);
             if (_closed || token.IsCancellationRequested) return;
 
             QrPollResult poll;
@@ -507,6 +567,7 @@ public sealed partial class StartupWindow : Window
                     QrStatusCaption.Text = "打开知乎 App 扫码快速登录";
                     break;
                 case QrScanStatus.ScannedPendingConfirm:
+                    scanned = true;
                     ShowQrMask(FluentSymbol.CheckmarkCircle, "已扫码，请在知乎 App 中确认登录", "刷新二维码", opensWeb: false);
                     QrStatusCaption.Text = "等待手机端确认…";
                     break;
@@ -520,8 +581,8 @@ public sealed partial class StartupWindow : Window
                     return;
                 case QrScanStatus.RiskBlocked:
                     _pendingChallengeUrl = poll.RedirectUrl;
-                    ShowQrMask(FluentSymbol.ShieldTask, "当前网络需完成安全验证", "前往安全验证", opensWeb: true);
-                    QrStatusCaption.Text = "可使用左侧账号登录或网页验证";
+                    ShowQrMask(FluentSymbol.ShieldTask, "当前网络需完成一次安全验证", "完成安全验证", opensWeb: true);
+                    QrStatusCaption.Text = "验证通过后将自动展示可扫码二维码";
                     return;
             }
         }
@@ -561,7 +622,7 @@ public sealed partial class StartupWindow : Window
     private void QrMaskActionButton_Click(object sender, RoutedEventArgs args)
     {
         if (_qrMaskOpensWeb)
-            OpenWebSignInWindow(_pendingChallengeUrl);
+            OpenWebSignInWindow(_pendingChallengeUrl, challengeOnly: true);
         else
             _ = StartQrFlowAsync();
     }
@@ -581,9 +642,12 @@ public sealed partial class StartupWindow : Window
     // ─── On-Demand Secondary Web Sign-In Fallback ────────────────────────────
 
     private void OpenWebSignIn_Click(object sender, RoutedEventArgs args)
-        => OpenWebSignInWindow(_pendingChallengeUrl);
+    {
+        var isChallengeAction = ReferenceEquals(sender, SignInMessageActionButton) && !string.IsNullOrWhiteSpace(_pendingChallengeUrl);
+        OpenWebSignInWindow(isChallengeAction ? _pendingChallengeUrl : null, challengeOnly: isChallengeAction);
+    }
 
-    private void OpenWebSignInWindow(string? initialUrl)
+    private void OpenWebSignInWindow(string? initialUrl, bool challengeOnly)
     {
         if (_closed) return;
         if (_webSignInWindow is not null)
@@ -595,11 +659,18 @@ public sealed partial class StartupWindow : Window
         StopQrFlow();
         _signInCts?.Cancel();
 
-        var webWindow = new WebSignInWindow(_client, _settings, initialUrl, _clearWebCookies);
+        var webWindow = new WebSignInWindow(_client, _settings, initialUrl, _clearWebCookies, challengeOnly);
         _webSignInWindow = webWindow;
         webWindow.Authenticated += OnWebSignInAuthenticated;
+        webWindow.ClearanceCookiesCaptured += OnClearanceCookiesCaptured;
         webWindow.Closed += OnWebSignInClosed;
         webWindow.Activate();
+    }
+
+    private void OnClearanceCookiesCaptured(object? sender, string cookieHeader)
+    {
+        _client.Auth.ApplyPreLoginCookies(cookieHeader);
+        SaveClearanceCookies(cookieHeader);
     }
 
     private void OnWebSignInAuthenticated(object? sender, ZhihuUser user)
@@ -613,6 +684,7 @@ public sealed partial class StartupWindow : Window
         if (sender is WebSignInWindow webWindow)
         {
             webWindow.Authenticated -= OnWebSignInAuthenticated;
+            webWindow.ClearanceCookiesCaptured -= OnClearanceCookiesCaptured;
             webWindow.Closed -= OnWebSignInClosed;
             if (ReferenceEquals(_webSignInWindow, webWindow))
                 _webSignInWindow = null;

@@ -28,6 +28,7 @@ public sealed class ZhihuAuthService : IZhihuAuthService, IDisposable
     private bool _disposed;
     private ZhihuHttpSession? _login;
     private ZhihuHttpSession? _passwordLogin;
+    private ZhihuSessionCookies? _preLoginCookies;
     private string? _loginToken;
     public ZhihuUser? CurrentUser { get; private set; }
     public bool IsAuthenticated => CurrentUser is not null;
@@ -126,8 +127,9 @@ public sealed class ZhihuAuthService : IZhihuAuthService, IDisposable
                 ["signature"] = signature,
                 ["refresh_token"] = refreshToken
             }, cancellationToken).ConfigureAwait(false);
+            ApplyResponseCookies(_session, result);
             var accessToken = result.Text("access_token");
-            if (!string.IsNullOrWhiteSpace(accessToken))
+            if (!string.IsNullOrWhiteSpace(accessToken) && string.IsNullOrWhiteSpace(result.Get("cookie").Text("z_c0")))
                 _session.AddCookie("z_c0", accessToken);
             if (!_session.HasAuthToken)
             {
@@ -149,21 +151,46 @@ public sealed class ZhihuAuthService : IZhihuAuthService, IDisposable
         }
     }
 
+    public void ApplyPreLoginCookies(string rawCookieHeader)
+    {
+        if (string.IsNullOrWhiteSpace(rawCookieHeader))
+            return;
+        var parsed = ZhihuCookieParser.Parse(rawCookieHeader);
+        var mergedExtra = new Dictionary<string, string>(StringComparer.Ordinal);
+        if (_preLoginCookies?.Extra is not null)
+            foreach (var pair in _preLoginCookies.Extra)
+                mergedExtra[pair.Key] = pair.Value;
+        if (parsed.Extra is not null)
+            foreach (var pair in parsed.Extra)
+                if (!string.IsNullOrEmpty(pair.Value))
+                    mergedExtra[pair.Key] = pair.Value;
+        var dc0 = !string.IsNullOrWhiteSpace(parsed.Dc0) ? parsed.Dc0 : (_preLoginCookies?.Dc0 ?? "");
+        var xsrf = !string.IsNullOrWhiteSpace(parsed.Xsrf) ? parsed.Xsrf : (_preLoginCookies?.Xsrf ?? "");
+        _preLoginCookies = new ZhihuSessionCookies("", dc0, xsrf, mergedExtra);
+        _passwordLogin?.Dispose();
+        _passwordLogin = null;
+    }
+
     public async Task<QrLoginSession> CreateQrLoginAsync(CancellationToken cancellationToken = default)
     {
         _login?.Dispose();
         _login = _loginSessionFactory();
         _loginToken = null;
-        try
+        if (_preLoginCookies is not null)
+            _login.MergeCookies(_preLoginCookies);
+        if (_login.GetCookie("d_c0").Length == 0)
         {
-            await _login.GetStringAsync("https://www.zhihu.com/signin", cancellationToken).ConfigureAwait(false);
+            try
+            {
+                await _login.GetStringAsync("https://www.zhihu.com/signin", cancellationToken).ConfigureAwait(false);
+            }
+            catch (ZhihuApiException ex) when (ex.Kind == ZhihuErrorKind.RiskControlChallenge)
+            {
+                // The sign-in page itself may bounce to /account/unhuman on a flagged network,
+                // but it still sets the anonymous cookies needed for the following endpoints.
+            }
+            await _login.PostStringAsync("https://www.zhihu.com/udid", "{}", "application/json", cancellationToken).ConfigureAwait(false);
         }
-        catch (ZhihuApiException ex) when (ex.Kind == ZhihuErrorKind.RiskControlChallenge)
-        {
-            // The sign-in page itself may bounce to /account/unhuman on a flagged network,
-            // but it still sets the anonymous cookies needed for the following endpoints.
-        }
-        await _login.PostStringAsync("https://www.zhihu.com/udid", "{}", "application/json", cancellationToken).ConfigureAwait(false);
         try
         {
             await _login.GetStringAsync("/api/v3/oauth/captcha/v2?type=captcha_sign_in", cancellationToken).ConfigureAwait(false);
@@ -188,20 +215,23 @@ public sealed class ZhihuAuthService : IZhihuAuthService, IDisposable
         {
             var result = await _login.GetJsonAsync("/api/v3/account/api/login/qrcode/" + Uri.EscapeDataString(session.Token) + "/scan_info",
                 cancellationToken, LoginHeaders(), signFirst: true).ConfigureAwait(false);
+            ApplyResponseCookies(_login, result);
             var accessToken = result.Text("access_token");
             if (accessToken.Length > 0 && !_login.HasAuthToken)
                 _login.AddCookie("z_c0", accessToken);
-            if (_login.HasAuthToken || accessToken.Length > 0 || result.Text("user_id").Length > 0)
+            var status = result.Text("status");
+            if (_login.HasAuthToken || accessToken.Length > 0 || result.Text("user_id").Length > 0 ||
+                status is "5" or "success")
             {
                 ApplySessionCookies(_login.ExportCookies());
                 await PopulateBrowserCookiesAsync(_session, cancellationToken).ConfigureAwait(false);
                 var user = await CompleteLoginAsync(cancellationToken).ConfigureAwait(false);
                 return new(QrScanStatus.Confirmed, Cookies: _session.ExportCookies(), User: user);
             }
-            return result.Text("status") switch
+            return status switch
             {
-                "1" => new(QrScanStatus.ScannedPendingConfirm, "已扫码，请在知乎 App 中确认登录。"),
-                "2" or "3" or "-1" => new(QrScanStatus.Expired, "二维码已过期，请重新获取。"),
+                "1" or "scanned" => new(QrScanStatus.ScannedPendingConfirm, "已扫码，请在知乎 App 中确认登录。"),
+                "2" or "3" or "-1" or "expired" => new(QrScanStatus.Expired, "二维码已过期，请重新获取。"),
                 _ => new(QrScanStatus.Waiting, "等待扫码。")
             };
         }
@@ -327,6 +357,7 @@ public sealed class ZhihuAuthService : IZhihuAuthService, IDisposable
     private async Task<ZhihuUser> CompleteOAuthSignInAsync(ZhihuHttpSession login, JsonElement result,
         CancellationToken cancellationToken)
     {
+        ApplyResponseCookies(login, result);
         var accessToken = result.Text("access_token");
         if (!login.HasAuthToken && accessToken.Length > 0)
             login.AddCookie("z_c0", accessToken);
@@ -343,6 +374,19 @@ public sealed class ZhihuAuthService : IZhihuAuthService, IDisposable
         {
             _session.ClearCookies();
             throw;
+        }
+    }
+
+    private static void ApplyResponseCookies(ZhihuHttpSession session, JsonElement result)
+    {
+        var cookieMap = result.Get("cookie");
+        if (cookieMap.ValueKind != JsonValueKind.Object)
+            return;
+        foreach (var prop in cookieMap.EnumerateObject())
+        {
+            var value = prop.Value.Text();
+            if (!string.IsNullOrEmpty(value))
+                session.AddCookie(prop.Name, value);
         }
     }
 
@@ -371,15 +415,20 @@ public sealed class ZhihuAuthService : IZhihuAuthService, IDisposable
         var login = _loginSessionFactory();
         try
         {
-            try
+            if (_preLoginCookies is not null)
+                login.MergeCookies(_preLoginCookies);
+            if (login.GetCookie("d_c0").Length == 0)
             {
-                await login.GetStringAsync("https://www.zhihu.com/signin", cancellationToken).ConfigureAwait(false);
+                try
+                {
+                    await login.GetStringAsync("https://www.zhihu.com/signin", cancellationToken).ConfigureAwait(false);
+                }
+                catch (ZhihuApiException ex) when (ex.Kind == ZhihuErrorKind.RiskControlChallenge)
+                {
+                    // /signin can redirect to /account/unhuman on a flagged network while still setting cookies.
+                }
+                await login.PostStringAsync("https://www.zhihu.com/udid", "{}", "application/json", cancellationToken).ConfigureAwait(false);
             }
-            catch (ZhihuApiException ex) when (ex.Kind == ZhihuErrorKind.RiskControlChallenge)
-            {
-                // /signin can redirect to /account/unhuman on a flagged network while still setting cookies.
-            }
-            await login.PostStringAsync("https://www.zhihu.com/udid", "{}", "application/json", cancellationToken).ConfigureAwait(false);
             _passwordLogin = login;
             return login;
         }
