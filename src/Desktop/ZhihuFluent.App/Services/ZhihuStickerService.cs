@@ -91,8 +91,9 @@ public sealed class ZhihuStickerService : IDisposable
                 if (string.IsNullOrWhiteSpace(placeholder))
                     continue;
 
-                var imageUrl = ReadNonEmptyString(sticker, "static_image_url")
-                               ?? ReadNonEmptyString(sticker, "dynamic_image_url");
+                var staticUrl = ReadNonEmptyString(sticker, "static_image_url");
+                var dynamicUrl = ReadNonEmptyString(sticker, "dynamic_image_url");
+                var imageUrl = SelectBestStickerUrl(staticUrl, dynamicUrl);
                 if (string.IsNullOrWhiteSpace(imageUrl))
                     continue;
 
@@ -143,6 +144,19 @@ public sealed class ZhihuStickerService : IDisposable
 
         stickersArray = default;
         return false;
+    }
+
+    private static string? SelectBestStickerUrl(string? staticUrl, string? dynamicUrl)
+    {
+        static bool IsHttpUrl(string? url) =>
+            !string.IsNullOrWhiteSpace(url) &&
+            (url.StartsWith("https://", StringComparison.OrdinalIgnoreCase) ||
+             url.StartsWith("http://", StringComparison.OrdinalIgnoreCase) ||
+             url.StartsWith("//", StringComparison.Ordinal));
+
+        if (IsHttpUrl(staticUrl)) return staticUrl;
+        if (IsHttpUrl(dynamicUrl)) return dynamicUrl;
+        return staticUrl ?? dynamicUrl;
     }
 
     private static string? ReadNonEmptyString(JsonElement obj, string propertyName)

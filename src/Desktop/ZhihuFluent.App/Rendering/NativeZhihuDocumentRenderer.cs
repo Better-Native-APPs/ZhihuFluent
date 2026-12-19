@@ -40,20 +40,6 @@ public sealed class NativeZhihuDocumentRenderer(
         public int LikeCount { get; set; } = mark.LikeCount;
         public int CommentCount { get; } = mark.CommentCount;
         public bool LikeBusy { get; set; }
-        public Button? InlineChip { get; set; }
-        public TextBlock? InlineChipText { get; set; }
-
-        public int DisplayCount => CommentCount > 0 ? CommentCount : LikeCount;
-
-        public void RefreshChipText()
-        {
-            if (InlineChipText is null)
-                return;
-            var count = DisplayCount;
-            InlineChipText.Text = count > 0 ? FormatSegmentCount(count) : "";
-            if (InlineChip is not null)
-                InlineChip.Visibility = count > 0 ? Visibility.Visible : Visibility.Collapsed;
-        }
     }
 
     private sealed class ResolvedSegmentSpan(
@@ -69,8 +55,11 @@ public sealed class NativeZhihuDocumentRenderer(
         public ZhihuSegmentMark Mark { get; } = mark;
         public string Snippet { get; } = snippet;
         public SegmentMarkState State { get; } = new(mark);
-        public bool ChipEmitted { get; set; }
     }
+
+    private readonly record struct HighlightedSegmentRun(Hyperlink Link, Run Run, ResolvedSegmentSpan Span);
+
+    private readonly record struct VisualLineSegment(double Left, double Right, double Top, double Bottom);
 
     private sealed class HighlightCursor(
         IReadOnlyList<ResolvedSegmentSpan> spans,
@@ -83,7 +72,7 @@ public sealed class NativeZhihuDocumentRenderer(
         public RichTextBlock HostText { get; } = hostText;
         public SegmentRenderContext Segments { get; } = segments;
         public Func<Point?> GetLastPointer { get; } = getLastPointer;
-        public List<Hyperlink> HighlightedLinks { get; } = [];
+        public List<HighlightedSegmentRun> HighlightedRuns { get; } = [];
     }
 
     private static readonly FontFamily CodeFontFamily = new("Cascadia Code, Consolas, Courier New");
@@ -363,135 +352,254 @@ public sealed class NativeZhihuDocumentRenderer(
         AddInlines(paragraph.Inlines, block.Inlines, options, highlightCursor);
         text.Blocks.Add(paragraph);
 
-        if (highlightCursor.HighlightedLinks.Count > 0)
-        {
-            void ApplySegmentHighlightTheme()
-            {
-                var brush = (Brush)Application.Current.Resources["AccentTextFillColorPrimaryBrush"];
-                foreach (var link in highlightCursor.HighlightedLinks)
-                    link.Foreground = brush;
-            }
+        if (highlightCursor.HighlightedRuns.Count == 0)
+            return text;
 
-            ApplySegmentHighlightTheme();
-            text.Loaded += (_, _) => ApplySegmentHighlightTheme();
-            text.ActualThemeChanged += (_, _) => ApplySegmentHighlightTheme();
+        var overlayCanvas = new Canvas { IsHitTestVisible = false };
+        var container = new Grid();
+        container.Children.Add(text);
+        container.Children.Add(overlayCanvas);
+
+        double lastWidth = -1;
+        double lastHeight = -1;
+        var lastTheme = ElementTheme.Default;
+        var hasDrawn = false;
+
+        void ApplySegmentHighlightTheme()
+        {
+            var primaryBrush = ResourceBrush("TextFillColorPrimaryBrush");
+            foreach (var entry in highlightCursor.HighlightedRuns)
+            {
+                entry.Link.Foreground = primaryBrush;
+                entry.Run.Foreground = primaryBrush;
+            }
         }
 
-        return text;
+        void RedrawDashedUnderlines(bool force = false)
+        {
+            if (!text.IsLoaded || text.ActualWidth <= 0 || text.ActualHeight <= 0)
+                return;
+
+            var width = Math.Round(text.ActualWidth, 1);
+            var height = Math.Round(text.ActualHeight, 1);
+            var theme = text.ActualTheme;
+            if (!force && hasDrawn && width == lastWidth && height == lastHeight && theme == lastTheme)
+                return;
+
+            lastWidth = width;
+            lastHeight = height;
+            lastTheme = theme;
+            hasDrawn = true;
+
+            overlayCanvas.Children.Clear();
+            var strokeBrush = ResourceBrush("TextFillColorTertiaryBrush");
+            foreach (var entry in highlightCursor.HighlightedRuns)
+            {
+                var lineSegments = CollectRunLineSegments(entry.Run);
+                foreach (var seg in lineSegments)
+                {
+                    if (seg.Right <= seg.Left + 0.5)
+                        continue;
+
+                    var y = Math.Round(seg.Bottom + 1.5, 1);
+                    overlayCanvas.Children.Add(new Line
+                    {
+                        X1 = seg.Left,
+                        X2 = seg.Right,
+                        Y1 = y,
+                        Y2 = y,
+                        Stroke = strokeBrush,
+                        StrokeThickness = 1.4,
+                        StrokeDashArray = new DoubleCollection { 2.5, 2.5 },
+                        Opacity = 0.85,
+                        IsHitTestVisible = false
+                    });
+                }
+            }
+        }
+
+        ApplySegmentHighlightTheme();
+        text.Loaded += (_, _) =>
+        {
+            ApplySegmentHighlightTheme();
+            RedrawDashedUnderlines(force: true);
+        };
+        text.SizeChanged += (_, _) => RedrawDashedUnderlines();
+        text.LayoutUpdated += (_, _) => RedrawDashedUnderlines();
+        text.ActualThemeChanged += (_, _) =>
+        {
+            ApplySegmentHighlightTheme();
+            RedrawDashedUnderlines(force: true);
+        };
+        text.Unloaded += (_, _) => hasDrawn = false;
+
+        return container;
     }
 
-    private Button BuildInlineSegmentChip(
-        RichTextBlock hostText,
-        ResolvedSegmentSpan span,
-        SegmentRenderContext segments)
+    private static List<VisualLineSegment> CollectRunLineSegments(Run run)
     {
-        var label = new TextBlock
+        var result = new List<VisualLineSegment>();
+        var runText = run.Text;
+        if (string.IsNullOrEmpty(runText))
+            return result;
+
+        try
         {
-            Text = FormatSegmentCount(span.State.DisplayCount),
-            FontSize = 11,
-            Foreground = (Brush)Application.Current.Resources["TextFillColorSecondaryBrush"],
-            VerticalAlignment = VerticalAlignment.Center
-        };
+            var startPtr = run.ContentStart;
+            var endPtr = run.ContentEnd;
+            if (startPtr is null || endPtr is null)
+                return result;
 
-        var chip = new Button
+            var length = endPtr.Offset - startPtr.Offset;
+            if (length <= 0)
+                return result;
+
+            var finalEndRect = endPtr.GetCharacterRect(LogicalDirection.Backward);
+            var lo = 0;
+            var safety = 0;
+            while (lo < length && safety++ < 256)
+            {
+                var lineStartPtr = lo == 0 ? startPtr : startPtr.GetPositionAtOffset(lo, LogicalDirection.Forward);
+                if (lineStartPtr is null)
+                    break;
+
+                var lineStartRect = lineStartPtr.GetCharacterRect(LogicalDirection.Forward);
+                var lineTop = lineStartRect.Top;
+
+                if (Math.Abs(finalEndRect.Top - lineTop) <= 4)
+                {
+                    if (finalEndRect.Right > lineStartRect.Left + 0.5)
+                    {
+                        result.Add(new VisualLineSegment(
+                            lineStartRect.Left,
+                            finalEndRect.Right,
+                            Math.Min(lineStartRect.Top, finalEndRect.Top),
+                            Math.Max(lineStartRect.Bottom, finalEndRect.Bottom)));
+                    }
+                    break;
+                }
+
+                // Binary search for the first offset on a subsequent visual line.
+                var low = lo + 1;
+                var high = length - 1;
+                while (low < high)
+                {
+                    var mid = low + ((high - low) / 2);
+                    var midPtr = startPtr.GetPositionAtOffset(mid, LogicalDirection.Forward);
+                    if (midPtr is null)
+                    {
+                        high = mid;
+                        break;
+                    }
+
+                    var midRect = midPtr.GetCharacterRect(LogicalDirection.Forward);
+                    if (midRect.Top > lineTop + 4)
+                        high = mid;
+                    else
+                        low = mid + 1;
+                }
+
+                var split = low;
+                var splitBackPtr = startPtr.GetPositionAtOffset(split, LogicalDirection.Backward);
+                if (splitBackPtr is not null)
+                {
+                    var lineEndRect = splitBackPtr.GetCharacterRect(LogicalDirection.Backward);
+                    if (Math.Abs(lineEndRect.Top - lineTop) <= 4 && lineEndRect.Right > lineStartRect.Left + 0.5)
+                    {
+                        result.Add(new VisualLineSegment(
+                            lineStartRect.Left,
+                            lineEndRect.Right,
+                            Math.Min(lineStartRect.Top, lineEndRect.Top),
+                            Math.Max(lineStartRect.Bottom, lineEndRect.Bottom)));
+                    }
+                }
+
+                lo = split;
+            }
+        }
+        catch
         {
-            Content = label,
-            Style = Style("FluentSubtleButtonStyle"),
-            Background = (Brush)Application.Current.Resources["SubtleFillColorSecondaryBrush"],
-            CornerRadius = new CornerRadius(4),
-            Padding = new Thickness(4, 1, 4, 1),
-            Margin = new Thickness(3, 0, 2, -2),
-            MinWidth = 0,
-            MinHeight = 0,
-            BorderThickness = new Thickness(0),
-            VerticalAlignment = VerticalAlignment.Center
-        };
+            // Ignore transient TextPointer layout exceptions while text is detaching or re-measuring.
+        }
 
-        span.State.InlineChip = chip;
-        span.State.InlineChipText = label;
+        return result;
+    }
 
-        var tooltipText = span.State.CommentCount > 0
-            ? $"{FormatSegmentCount(span.State.CommentCount)} 条划线评论"
-            : $"{FormatSegmentCount(span.State.LikeCount)} 人赞同划线";
-        ToolTipService.SetToolTip(chip, tooltipText);
-        AutomationProperties.SetName(chip, tooltipText);
+    private static Point ResolveRunAnchorPoint(Run clickedRun, Point? pointerPosition, RichTextBlock hostText)
+    {
+        var segments = CollectRunLineSegments(clickedRun);
+        if (segments.Count > 0)
+        {
+            var chosen = segments[0];
+            if (pointerPosition is Point pt)
+            {
+                foreach (var seg in segments)
+                {
+                    if (pt.Y >= seg.Top - 6 && pt.Y <= seg.Bottom + 6)
+                    {
+                        chosen = seg;
+                        break;
+                    }
+                }
+            }
 
-        chip.Click += (_, _) => ShowSegmentFlyout(hostText, span, segments, pointerPosition: null, usePointerAnchor: false);
-        return chip;
+            var centerX = (chosen.Left + chosen.Right) / 2.0;
+            var topY = Math.Max(0, chosen.Top - 4);
+            return new Point(centerX, topY);
+        }
+
+        try
+        {
+            var startRect = clickedRun.ContentStart.GetCharacterRect(LogicalDirection.Forward);
+            if (startRect.Height > 0)
+                return new Point(startRect.Left + (startRect.Width / 2.0), Math.Max(0, startRect.Top - 4));
+        }
+        catch
+        {
+            // Fallback below.
+        }
+
+        if (pointerPosition is Point fallbackPt)
+            return new Point(fallbackPt.X, Math.Max(0, fallbackPt.Y - 8));
+
+        return new Point(Math.Max(0, hostText.ActualWidth / 2.0), 0);
     }
 
     private void ShowSegmentFlyout(
         RichTextBlock hostText,
+        Run clickedRun,
         ResolvedSegmentSpan span,
         SegmentRenderContext segments,
-        Point? pointerPosition,
-        bool usePointerAnchor)
+        Point? pointerPosition)
     {
         var state = span.State;
-        var flyout = new Flyout { Placement = FlyoutPlacementMode.Top };
-
-        var presenterStyle = new Style(typeof(FlyoutPresenter));
-        presenterStyle.Setters.Add(new Setter(Control.CornerRadiusProperty, new CornerRadius(8)));
-        presenterStyle.Setters.Add(new Setter(Control.PaddingProperty, new Thickness(6, 4, 6, 4)));
-        presenterStyle.Setters.Add(new Setter(FrameworkElement.MinWidthProperty, 0.0));
-        presenterStyle.Setters.Add(new Setter(FrameworkElement.MinHeightProperty, 0.0));
-        presenterStyle.Setters.Add(new Setter(Control.BorderThicknessProperty, new Thickness(1)));
-        if (Application.Current.Resources.TryGetValue("AcrylicBackgroundFillColorDefaultBrush", out var acrylicBg) && acrylicBg is Brush bgBrush)
-            presenterStyle.Setters.Add(new Setter(Control.BackgroundProperty, bgBrush));
-        else if (Application.Current.Resources.TryGetValue("ControlFillColorDefaultBrush", out var controlBg) && controlBg is Brush fallbackBg)
-            presenterStyle.Setters.Add(new Setter(Control.BackgroundProperty, fallbackBg));
-        if (Application.Current.Resources.TryGetValue("SurfaceStrokeColorFlyoutBrush", out var flyoutStroke) && flyoutStroke is Brush strokeBrush)
-            presenterStyle.Setters.Add(new Setter(Control.BorderBrushProperty, strokeBrush));
-        flyout.FlyoutPresenterStyle = presenterStyle;
+        var flyout = new CommandBarFlyout
+        {
+            Placement = FlyoutPlacementMode.Top,
+            AlwaysExpanded = false
+        };
 
         // 1. Like button
         var likeIcon = new FluentSymbolIcon
         {
             Symbol = FluentSymbol.ThumbLike,
-            FontSize = 14,
-            VerticalAlignment = VerticalAlignment.Center
+            IconVariant = state.IsLiked ? FluentIconVariant.Filled : FluentIconVariant.Regular
         };
-        var likeText = new TextBlock
+        var likeButton = new AppBarButton
         {
-            FontSize = 12.5,
-            VerticalAlignment = VerticalAlignment.Center
-        };
-        var likeRow = new StackPanel
-        {
-            Orientation = Orientation.Horizontal,
-            Spacing = 5,
-            VerticalAlignment = VerticalAlignment.Center
-        };
-        likeRow.Children.Add(likeIcon);
-        likeRow.Children.Add(likeText);
-
-        var likeButton = new Button
-        {
-            Content = likeRow,
-            Style = Style("FluentSubtleButtonStyle"),
-            CornerRadius = new CornerRadius(4),
-            Padding = new Thickness(8, 5, 8, 5),
-            MinWidth = 0,
-            MinHeight = 0,
-            VerticalAlignment = VerticalAlignment.Center,
+            Icon = likeIcon,
             IsEnabled = segments.OnSegmentLike is not null
         };
-        AutomationProperties.SetName(likeButton, "赞同划线");
 
         void UpdateLikeVisual()
         {
             likeIcon.IconVariant = state.IsLiked ? FluentIconVariant.Filled : FluentIconVariant.Regular;
-            likeText.Text = state.LikeCount > 0 ? $"赞同 {FormatSegmentCount(state.LikeCount)}" : "赞同";
-            var fg = state.IsLiked
-                ? (Brush)Application.Current.Resources["ZhihuVotePillForegroundBrush"]
-                : (Brush)Application.Current.Resources["TextFillColorPrimaryBrush"];
-            likeIcon.Foreground = fg;
-            likeText.Foreground = fg;
-            likeText.FontWeight = state.IsLiked ? FontWeights.SemiBold : FontWeights.Normal;
-            likeButton.Background = state.IsLiked
-                ? (Brush)Application.Current.Resources["ZhihuVotePillBrush"]
-                : new SolidColorBrush(Colors.Transparent);
-            state.RefreshChipText();
+            var label = state.IsLiked
+                ? (state.LikeCount > 0 ? $"已赞同 {FormatSegmentCount(state.LikeCount)}" : "已赞同")
+                : (state.LikeCount > 0 ? $"赞同 {FormatSegmentCount(state.LikeCount)}" : "赞同");
+            likeButton.Label = label;
+            ToolTipService.SetToolTip(likeButton, label);
+            AutomationProperties.SetName(likeButton, label);
         }
 
         UpdateLikeVisual();
@@ -530,40 +638,17 @@ public sealed class NativeZhihuDocumentRenderer(
         };
 
         // 2. Comments button
-        var commentRow = new StackPanel
+        var commentLabel = state.CommentCount > 0
+            ? $"评论 {FormatSegmentCount(state.CommentCount)}"
+            : "查看评论";
+        var commentButton = new AppBarButton
         {
-            Orientation = Orientation.Horizontal,
-            Spacing = 5,
-            VerticalAlignment = VerticalAlignment.Center
-        };
-        commentRow.Children.Add(new FluentSymbolIcon
-        {
-            Symbol = FluentSymbol.Comment,
-            FontSize = 14,
-            Foreground = (Brush)Application.Current.Resources["AccentTextFillColorPrimaryBrush"],
-            VerticalAlignment = VerticalAlignment.Center
-        });
-        commentRow.Children.Add(new TextBlock
-        {
-            Text = state.CommentCount > 0 ? $"{FormatSegmentCount(state.CommentCount)} 条划线评论" : "查看划线评论",
-            FontSize = 12.5,
-            FontWeight = FontWeights.SemiBold,
-            Foreground = (Brush)Application.Current.Resources["AccentTextFillColorPrimaryBrush"],
-            VerticalAlignment = VerticalAlignment.Center
-        });
-
-        var commentButton = new Button
-        {
-            Content = commentRow,
-            Style = Style("FluentSubtleButtonStyle"),
-            CornerRadius = new CornerRadius(4),
-            Padding = new Thickness(8, 5, 8, 5),
-            MinWidth = 0,
-            MinHeight = 0,
-            VerticalAlignment = VerticalAlignment.Center,
+            Label = commentLabel,
+            Icon = new FluentSymbolIcon { Symbol = FluentSymbol.Comment },
             IsEnabled = segments.OnSegmentClick is not null && span.Mark.SegmentIds.Count > 0
         };
-        AutomationProperties.SetName(commentButton, "查看划线评论");
+        ToolTipService.SetToolTip(commentButton, commentLabel);
+        AutomationProperties.SetName(commentButton, commentLabel);
         commentButton.Click += (_, _) =>
         {
             flyout.Hide();
@@ -571,37 +656,12 @@ public sealed class NativeZhihuDocumentRenderer(
         };
 
         // 3. Copy button
-        var copyRow = new StackPanel
+        var copyButton = new AppBarButton
         {
-            Orientation = Orientation.Horizontal,
-            Spacing = 5,
-            VerticalAlignment = VerticalAlignment.Center
+            Label = "复制",
+            Icon = new FluentSymbolIcon { Symbol = FluentSymbol.Copy }
         };
-        copyRow.Children.Add(new FluentSymbolIcon
-        {
-            Symbol = FluentSymbol.Copy,
-            FontSize = 14,
-            Foreground = (Brush)Application.Current.Resources["TextFillColorPrimaryBrush"],
-            VerticalAlignment = VerticalAlignment.Center
-        });
-        copyRow.Children.Add(new TextBlock
-        {
-            Text = "复制",
-            FontSize = 12.5,
-            Foreground = (Brush)Application.Current.Resources["TextFillColorPrimaryBrush"],
-            VerticalAlignment = VerticalAlignment.Center
-        });
-
-        var copyButton = new Button
-        {
-            Content = copyRow,
-            Style = Style("FluentSubtleButtonStyle"),
-            CornerRadius = new CornerRadius(4),
-            Padding = new Thickness(8, 5, 8, 5),
-            MinWidth = 0,
-            MinHeight = 0,
-            VerticalAlignment = VerticalAlignment.Center
-        };
+        ToolTipService.SetToolTip(copyButton, "复制");
         AutomationProperties.SetName(copyButton, "复制划线文字");
         copyButton.Click += (_, _) =>
         {
@@ -610,52 +670,17 @@ public sealed class NativeZhihuDocumentRenderer(
             flyout.Hide();
         };
 
-        Border CreateDivider() => new()
-        {
-            Width = 1,
-            Height = 16,
-            Background = (Brush)Application.Current.Resources["DividerStrokeColorDefaultBrush"],
-            VerticalAlignment = VerticalAlignment.Center,
-            Margin = new Thickness(2, 0, 2, 0)
-        };
+        flyout.PrimaryCommands.Add(likeButton);
+        flyout.PrimaryCommands.Add(commentButton);
+        flyout.PrimaryCommands.Add(copyButton);
 
-        var actionBar = new StackPanel
+        var clickAnchorPoint = ResolveRunAnchorPoint(clickedRun, pointerPosition, hostText);
+        flyout.ShowAt(hostText, new FlyoutShowOptions
         {
-            Orientation = Orientation.Horizontal,
-            Spacing = 4,
-            VerticalAlignment = VerticalAlignment.Center
-        };
-        actionBar.Children.Add(likeButton);
-        actionBar.Children.Add(CreateDivider());
-        actionBar.Children.Add(commentButton);
-        actionBar.Children.Add(CreateDivider());
-        actionBar.Children.Add(copyButton);
-
-        flyout.Content = actionBar;
-
-        var showOptions = new FlyoutShowOptions
-        {
+            Position = clickAnchorPoint,
             Placement = FlyoutPlacementMode.Top,
             ShowMode = FlyoutShowMode.Auto
-        };
-
-        if (!usePointerAnchor && state.InlineChip is not null)
-        {
-            flyout.ShowAt(state.InlineChip, showOptions);
-        }
-        else if (pointerPosition is Point pt)
-        {
-            showOptions.Position = new Point(pt.X, Math.Max(0, pt.Y - 10));
-            flyout.ShowAt(hostText, showOptions);
-        }
-        else if (state.InlineChip is not null)
-        {
-            flyout.ShowAt(state.InlineChip, showOptions);
-        }
-        else
-        {
-            flyout.ShowAt(hostText, showOptions);
-        }
+        });
     }
 
     private static List<ResolvedSegmentSpan> BuildResolvedSegmentSpans(ZhihuSegmentInfo segInfo, string paragraphPlain)
@@ -779,7 +804,7 @@ public sealed class NativeZhihuDocumentRenderer(
             switch (inline)
             {
                 case TextInline text:
-                    AddTextInline(target, text.Text, highlightCursor, allowUiContainers: !inHyperlink);
+                    AddTextInline(target, text.Text, highlightCursor, allowUiContainers: !inHyperlink, options.FontSize);
                     break;
                 case BoldInline bold:
                     var boldSpan = new Bold();
@@ -883,14 +908,19 @@ public sealed class NativeZhihuDocumentRenderer(
         }
     }
 
-    private void AddTextInline(InlineCollection target, string text, HighlightCursor? cursor, bool allowUiContainers)
+    private void AddTextInline(
+        InlineCollection target,
+        string text,
+        HighlightCursor? cursor,
+        bool allowUiContainers,
+        double fontSize)
     {
         if (string.IsNullOrEmpty(text))
             return;
 
         if (cursor is null || cursor.Spans.Count == 0)
         {
-            AddTextWithStickers(target, text, allowUiContainers);
+            AddTextWithStickers(target, text, allowUiContainers, fontSize);
             return;
         }
 
@@ -912,7 +942,7 @@ public sealed class NativeZhihuDocumentRenderer(
             var hlEnd = SafeUtf16Boundary(text, Math.Min(segSpan.End - spanStart, text.Length), moveBackward: false);
 
             if (hlStart > localPos)
-                AddTextWithStickers(target, text[localPos..hlStart], allowUiContainers);
+                AddTextWithStickers(target, text[localPos..hlStart], allowUiContainers, fontSize);
 
             if (hlEnd > hlStart)
             {
@@ -924,40 +954,36 @@ public sealed class NativeZhihuDocumentRenderer(
                 else
                 {
                     var capturedSpan = segSpan;
+                    var primaryBrush = ResourceBrush("TextFillColorPrimaryBrush");
+                    var run = new Run
+                    {
+                        Text = segmentText,
+                        Foreground = primaryBrush
+                    };
                     var link = new Hyperlink
                     {
-                        UnderlineStyle = UnderlineStyle.Single,
-                        Foreground = (Brush)Application.Current.Resources["AccentTextFillColorPrimaryBrush"]
+                        UnderlineStyle = UnderlineStyle.None,
+                        Foreground = primaryBrush
                     };
-                    link.Inlines.Add(new Run { Text = segmentText });
+                    link.Inlines.Add(run);
                     link.Click += (_, _) => ShowSegmentFlyout(
                         cursor.HostText,
+                        run,
                         capturedSpan,
                         cursor.Segments,
-                        cursor.GetLastPointer(),
-                        usePointerAnchor: true);
-                    cursor.HighlightedLinks.Add(link);
+                        cursor.GetLastPointer());
+                    cursor.HighlightedRuns.Add(new HighlightedSegmentRun(link, run, capturedSpan));
                     target.Add(link);
-
-                    if (!capturedSpan.ChipEmitted && spanStart + hlEnd >= capturedSpan.End)
-                    {
-                        capturedSpan.ChipEmitted = true;
-                        if (capturedSpan.State.DisplayCount > 0)
-                        {
-                            var chip = BuildInlineSegmentChip(cursor.HostText, capturedSpan, cursor.Segments);
-                            target.Add(new InlineUIContainer { Child = chip });
-                        }
-                    }
                 }
                 localPos = hlEnd;
             }
         }
 
         if (localPos < text.Length)
-            AddTextWithStickers(target, text[localPos..], allowUiContainers);
+            AddTextWithStickers(target, text[localPos..], allowUiContainers, fontSize);
     }
 
-    private void AddTextWithStickers(InlineCollection target, string text, bool allowUiContainers)
+    private void AddTextWithStickers(InlineCollection target, string text, bool allowUiContainers, double fontSize)
     {
         if (string.IsNullOrEmpty(text))
             return;
@@ -1004,7 +1030,7 @@ public sealed class NativeZhihuDocumentRenderer(
 
                     target.Add(new InlineUIContainer
                     {
-                        Child = CreateInlineStickerImage(token, stickerUrl)
+                        Child = CreateInlineStickerImage(token, stickerUrl, fontSize)
                     });
 
                     segmentStart = close + 1;
@@ -1020,15 +1046,17 @@ public sealed class NativeZhihuDocumentRenderer(
             target.Add(new Run { Text = text[segmentStart..] });
     }
 
-    private Image CreateInlineStickerImage(string placeholder, string stickerUrl)
+    private Image CreateInlineStickerImage(string placeholder, string stickerUrl, double fontSize)
     {
+        var stickerSize = Math.Clamp(Math.Round(fontSize * 1.12), 15, 20);
         var image = new Image
         {
-            Width = 20,
-            Height = 20,
+            Width = stickerSize,
+            Height = stickerSize,
             Margin = new Thickness(1, 0, 1, -3),
             VerticalAlignment = VerticalAlignment.Center,
-            Stretch = Stretch.Uniform
+            Stretch = Stretch.Uniform,
+            UseLayoutRounding = true
         };
         ToolTipService.SetToolTip(image, placeholder);
         AutomationProperties.SetName(image, placeholder);
@@ -1052,7 +1080,8 @@ public sealed class NativeZhihuDocumentRenderer(
                 return;
             }
 
-            var loaded = await ZhihuImageLoader.LoadAsync(stickerUrl, 64, CancellationToken.None);
+            // Keep native full resolution (maxDecodeWidth: 0) so HiDPI downsamples razor-sharply.
+            var loaded = await ZhihuImageLoader.LoadAsync(stickerUrl, 0, CancellationToken.None);
             if (loaded is not null)
                 image.Source = loaded;
         }
@@ -2003,6 +2032,7 @@ public sealed class NativeZhihuDocumentRenderer(
     }
 
     private static Style Style(string key) => (Style)Application.Current.Resources[key];
+    private static Brush ResourceBrush(string key) => (Brush)Application.Current.Resources[key];
 
     private static string PlainText(IReadOnlyList<ZhihuInline> inlines) => string.Concat(inlines.Select(inline => inline switch
     {

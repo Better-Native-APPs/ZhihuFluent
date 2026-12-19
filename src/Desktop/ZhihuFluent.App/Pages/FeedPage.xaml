@@ -180,10 +180,13 @@
                     Grid.RowSpan="2"
                     HorizontalAlignment="Right"
                     VerticalAlignment="Bottom"
-                    Margin="0,0,20,20"
-                    Spacing="8">
+                    Margin="0,0,28,28"
+                    Spacing="10">
             <Button x:Name="BackToTopButton"
                     Style="{StaticResource FloatingFabButtonStyle}"
+                    Width="48"
+                    Padding="0"
+                    HorizontalAlignment="Right"
                     Translation="0,0,16"
                     Visibility="Collapsed"
                     Click="BackToTop_Click"
@@ -192,24 +195,36 @@
                 <Button.Shadow>
                     <ThemeShadow x:Name="BackToTopShadow" />
                 </Button.Shadow>
-                <icons:SymbolIcon Symbol="ArrowUp" FontSize="15" />
+                <icons:SymbolIcon Symbol="ArrowUp" FontSize="20" />
             </Button>
             <Button x:Name="PageRefreshButton"
                     Style="{StaticResource FloatingFabButtonStyle}"
+                    Padding="16,0"
+                    HorizontalAlignment="Right"
                     Translation="0,0,16"
                     ToolTipService.ToolTip="刷新 (F5)"
                     AutomationProperties.Name="刷新">
                 <Button.Shadow>
                     <ThemeShadow x:Name="RefreshFabShadow" />
                 </Button.Shadow>
-                <icons:SymbolIcon Symbol="ArrowClockwise" FontSize="15" />
+                <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                    <icons:SymbolIcon Symbol="ArrowClockwise" FontSize="19" VerticalAlignment="Center" />
+                    <TextBlock Text="刷新" FontSize="14" FontWeight="SemiBold" VerticalAlignment="Center" />
+                </StackPanel>
             </Button>
         </StackPanel>
 
         <Grid x:Name="CommentsOverlay" Grid.RowSpan="2" Visibility="Collapsed">
-            <Border x:Name="CommentsScrim" Background="#66000000" Tapped="CommentsScrim_Tapped" />
-            <Border x:Name="CommentsSheetHost" Background="{ThemeResource ZhihuElevatedSurfaceBrush}"
-                    BorderBrush="{ThemeResource SurfaceStrokeColorFlyoutBrush}" BorderThickness="1">
+            <Border x:Name="CommentsScrim" Background="{ThemeResource SmokeFillColorDefaultBrush}" Tapped="CommentsScrim_Tapped" />
+            <Border x:Name="CommentsSheetHost"
+                    Background="{ThemeResource AcrylicBackgroundFillColorDefaultBrush}"
+                    BorderBrush="{ThemeResource SurfaceStrokeColorFlyoutBrush}"
+                    BorderThickness="1"
+                    CornerRadius="8"
+                    Translation="0,0,32">
+                <Border.Shadow>
+                    <ThemeShadow />
+                </Border.Shadow>
                 <Border.RenderTransform>
                     <TranslateTransform x:Name="CommentsSheetTranslation" />
                 </Border.RenderTransform>

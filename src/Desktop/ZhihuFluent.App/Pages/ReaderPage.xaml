@@ -181,7 +181,6 @@
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="*" />
                                 <ColumnDefinition Width="Auto" />
-                                <ColumnDefinition Width="Auto" />
                             </Grid.ColumnDefinitions>
                             <TextBlock x:Name="StreamHeaderTitle"
                                        Text="全部回答"
@@ -195,21 +194,6 @@
                                 <SelectorBarItem x:Name="SortDefaultItem" Text="默认排序" Tag="default" IsSelected="True" />
                                 <SelectorBarItem x:Name="SortLatestItem" Text="最新排序" Tag="updated" />
                             </SelectorBar>
-                            <Button x:Name="ToggleCommentsSidebarButton"
-                                    Grid.Column="2"
-                                    Style="{StaticResource FluentSubtleButtonStyle}"
-                                    Padding="10,6"
-                                    CornerRadius="4"
-                                    VerticalAlignment="Center"
-                                    Visibility="Collapsed"
-                                    Click="ToggleCommentsSidebar_Click"
-                                    ToolTipService.ToolTip="展开或收起右侧评论栏"
-                                    AutomationProperties.Name="切换评论栏">
-                                <StackPanel Orientation="Horizontal" Spacing="6">
-                                    <icons:SymbolIcon x:Name="ToggleCommentsSidebarIcon" Symbol="PanelRight" FontSize="15" VerticalAlignment="Center" />
-                                    <TextBlock x:Name="ToggleCommentsSidebarLabel" Text="评论栏" FontSize="13" VerticalAlignment="Center" />
-                                </StackPanel>
-                            </Button>
                         </Grid>
 
                         <ProgressRing x:Name="ReaderBusy"
@@ -480,31 +464,23 @@
                 </StackPanel>
             </Border>
 
-            <!-- Far-Right Pinned Live Comments Panel (independent layer: NEVER shifts center reading column) -->
-            <Border x:Name="InlineCommentsHost"
-                    Width="340"
-                    HorizontalAlignment="Right"
-                    VerticalAlignment="Stretch"
-                    Margin="0,14,16,16"
-                    Background="{ThemeResource ZhihuElevatedSurfaceBrush}"
+        </Grid>
+
+        <!-- Windows 11 Fluent Floating Comments Window -->
+        <Grid x:Name="CommentsOverlay" Grid.RowSpan="2" Visibility="Collapsed">
+            <Border x:Name="CommentsScrim"
+                    Background="{ThemeResource SmokeFillColorDefaultBrush}"
+                    Tapped="CommentsScrim_Tapped" />
+            <Border x:Name="CommentsSheetHost"
+                    MaxWidth="640"
+                    Background="{ThemeResource AcrylicBackgroundFillColorDefaultBrush}"
                     BorderBrush="{ThemeResource SurfaceStrokeColorFlyoutBrush}"
                     BorderThickness="1"
                     CornerRadius="8"
-                    Padding="0"
-                    Translation="0,0,24"
-                    Visibility="Collapsed">
+                    Translation="0,0,32">
                 <Border.Shadow>
-                    <ThemeShadow x:Name="InlineCommentsShadow" />
+                    <ThemeShadow x:Name="CommentsSheetShadow" />
                 </Border.Shadow>
-                <controls:CommentsPaneControl x:Name="InlineCommentsPane" />
-            </Border>
-        </Grid>
-
-        <!-- Narrow / Sheet Modal Comments Overlay -->
-        <Grid x:Name="CommentsOverlay" Grid.RowSpan="2" Visibility="Collapsed">
-            <Border x:Name="CommentsScrim" Background="#66000000" Tapped="CommentsScrim_Tapped" />
-            <Border x:Name="CommentsSheetHost" Background="{ThemeResource ZhihuElevatedSurfaceBrush}"
-                    BorderBrush="{ThemeResource SurfaceStrokeColorFlyoutBrush}" BorderThickness="1">
                 <Border.RenderTransform>
                     <TranslateTransform x:Name="CommentsSheetTranslation" />
                 </Border.RenderTransform>

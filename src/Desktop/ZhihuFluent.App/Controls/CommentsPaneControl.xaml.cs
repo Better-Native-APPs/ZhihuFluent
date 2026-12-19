@@ -259,7 +259,7 @@ public sealed partial class CommentsPaneControl : UserControl
 
         var body = new StackPanel { Spacing = 6 };
 
-        // Header: Author (+ ReplyTo) + IP Location
+        // Header: Author (+ ReplyTo) only — IP location belongs in the bottom metadata row next to timestamp
         var header = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
         var authorText = string.IsNullOrWhiteSpace(comment.ReplyToAuthor)
             ? comment.Author.Name
@@ -272,16 +272,6 @@ public sealed partial class CommentsPaneControl : UserControl
             TextWrapping = TextWrapping.Wrap,
             VerticalAlignment = VerticalAlignment.Center
         });
-        if (!string.IsNullOrWhiteSpace(comment.IpLocation))
-        {
-            header.Children.Add(new TextBlock
-            {
-                Text = comment.IpLocation,
-                FontSize = 11,
-                Foreground = ResourceBrush("TextFillColorTertiaryBrush"),
-                VerticalAlignment = VerticalAlignment.Center
-            });
-        }
         body.Children.Add(header);
 
         // Rich comment content (inline images, links, bold text, breaks)
@@ -303,15 +293,27 @@ public sealed partial class CommentsPaneControl : UserControl
             });
         }
 
-        // Metadata row: timestamp + like icon & count
+        // Metadata row: timestamp + IP location + like icon & count
         var meta = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 14 };
-        meta.Children.Add(new TextBlock
+        var timeText = FormatTime(comment.CreatedTime);
+        var ipText = string.IsNullOrWhiteSpace(comment.IpLocation) ? "" : comment.IpLocation.Trim();
+        var timeAndIp = (string.IsNullOrEmpty(timeText), string.IsNullOrEmpty(ipText)) switch
         {
-            Text = FormatTime(comment.CreatedTime),
-            FontSize = 12,
-            Foreground = ResourceBrush("TextFillColorTertiaryBrush"),
-            VerticalAlignment = VerticalAlignment.Center
-        });
+            (false, false) => $"{timeText} · {ipText}",
+            (false, true) => timeText,
+            (true, false) => ipText,
+            _ => ""
+        };
+        if (!string.IsNullOrEmpty(timeAndIp))
+        {
+            meta.Children.Add(new TextBlock
+            {
+                Text = timeAndIp,
+                FontSize = 12,
+                Foreground = ResourceBrush("TextFillColorTertiaryBrush"),
+                VerticalAlignment = VerticalAlignment.Center
+            });
+        }
         var likeRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4, VerticalAlignment = VerticalAlignment.Center };
         likeRow.Children.Add(new FluentSymbolIcon
         {
@@ -351,7 +353,8 @@ public sealed partial class CommentsPaneControl : UserControl
                     var expandButton = new Button
                     {
                         Style = ResourceStyle("FluentSubtleButtonStyle"),
-                        Foreground = ResourceBrush("AccentFillColorDefaultBrush"),
+                        Foreground = ResourceBrush("AccentTextFillColorPrimaryBrush"),
+                        CornerRadius = new CornerRadius(4),
                         Padding = new Thickness(6, 4, 6, 4),
                         HorizontalAlignment = HorizontalAlignment.Left,
                         FontSize = 12
@@ -417,7 +420,9 @@ public sealed partial class CommentsPaneControl : UserControl
 
                 body.Children.Add(new Border
                 {
-                    Background = ResourceBrush("SubtleFillColorSecondaryBrush"),
+                    Background = ResourceBrush("CardBackgroundFillColorDefaultBrush"),
+                    BorderBrush = ResourceBrush("CardStrokeColorDefaultBrush"),
+                    BorderThickness = new Thickness(1),
                     CornerRadius = new CornerRadius(8),
                     Padding = new Thickness(12, 10, 12, 10),
                     Margin = new Thickness(0, 4, 0, 0),
@@ -431,8 +436,19 @@ public sealed partial class CommentsPaneControl : UserControl
         return row;
     }
 
-    private void UpdateCountLabel() =>
-        CommentCountText.Text = _isEmbeddedSidebar ? FormatCount(_totalCount) : $"共 {_totalCount:N0} 条";
+    private void UpdateCountLabel()
+    {
+        if (_totalCount > 0)
+        {
+            CommentCountText.Text = FormatCount(_totalCount);
+            CommentCountText.Visibility = Visibility.Visible;
+        }
+        else
+        {
+            CommentCountText.Text = "";
+            CommentCountText.Visibility = Visibility.Collapsed;
+        }
+    }
 
     private static string FormatTime(DateTimeOffset time)
     {

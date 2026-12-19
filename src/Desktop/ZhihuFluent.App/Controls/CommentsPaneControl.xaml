@@ -29,20 +29,18 @@
                     <ColumnDefinition Width="Auto" />
                 </Grid.ColumnDefinitions>
                 <TextBlock x:Name="HeaderTitleText" Text="评论" Style="{StaticResource SubtitleTextBlockStyle}" VerticalAlignment="Center" />
-                <Border Grid.Column="1" Background="{ThemeResource SubtleFillColorSecondaryBrush}"
-                        CornerRadius="10" Padding="7,2" VerticalAlignment="Center">
-                    <TextBlock x:Name="CommentCountText" Text="0" FontSize="12"
-                               Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-                </Border>
+                <TextBlock x:Name="CommentCountText" Grid.Column="1" Text="" FontSize="13"
+                           Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                           VerticalAlignment="Center" Margin="0,2,0,0" Visibility="Collapsed" />
                 <SelectorBar x:Name="SortBar" Grid.Column="3" VerticalAlignment="Center"
                              SelectionChanged="SortBar_SelectionChanged">
                     <SelectorBarItem x:Name="SortScoreItem" Text="默认" Tag="score" IsSelected="True" />
                     <SelectorBarItem x:Name="SortLatestItem" Text="最新" Tag="ts" />
                 </SelectorBar>
                 <Button x:Name="CloseButton" Grid.Column="4" Width="32" Height="32" Padding="0"
-                        Style="{StaticResource FluentSubtleButtonStyle}" CornerRadius="6"
+                        Style="{StaticResource FluentSubtleButtonStyle}" CornerRadius="4"
                         Click="Close_Click" AutomationProperties.Name="关闭评论" ToolTipService.ToolTip="关闭 (Esc)">
-                    <icons:SymbolIcon x:Name="CloseButtonIcon" Symbol="Dismiss" FontSize="16" />
+                    <icons:SymbolIcon x:Name="CloseButtonIcon" Symbol="Dismiss" FontSize="15" />
                 </Button>
             </Grid>
             <TextBlock x:Name="TargetSubtitleText"
@@ -58,10 +56,10 @@
                 Grid.Row="3"
                 Margin="20,10,20,2"
                 Padding="12,8,10,8"
-                CornerRadius="0,6,6,0"
+                CornerRadius="0,4,4,0"
                 BorderThickness="3,0,0,0"
                 BorderBrush="{ThemeResource AccentFillColorDefaultBrush}"
-                Background="{ThemeResource SubtleFillColorSecondaryBrush}"
+                Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
                 Visibility="Collapsed">
             <StackPanel Spacing="6">
                 <Grid ColumnSpacing="8">
@@ -69,26 +67,32 @@
                         <ColumnDefinition Width="*" />
                         <ColumnDefinition Width="Auto" />
                     </Grid.ColumnDefinitions>
-                    <TextBlock Text="📌 划线评论"
-                               FontSize="12"
-                               FontWeight="SemiBold"
-                               Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}"
-                               VerticalAlignment="Center" />
+                    <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                        <icons:SymbolIcon Symbol="Comment" FontSize="12"
+                                          Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}"
+                                          VerticalAlignment="Center" />
+                        <TextBlock Text="划线评论"
+                                   FontSize="12"
+                                   FontWeight="SemiBold"
+                                   Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}"
+                                   VerticalAlignment="Center" />
+                    </StackPanel>
                     <Button x:Name="BackToAllCommentsButton"
                             Grid.Column="1"
-                            Content="返回全部评论"
+                            Content="查看全部评论"
                             FontSize="12"
                             Padding="8,3"
                             MinHeight="0"
                             MinWidth="0"
-                            CornerRadius="6"
+                            CornerRadius="4"
                             Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}"
                             Style="{StaticResource FluentSubtleButtonStyle}"
                             Click="BackToAllComments_Click"
-                            AutomationProperties.Name="返回全部评论" />
+                            AutomationProperties.Name="查看全部评论" />
                 </Grid>
                 <TextBlock x:Name="SegmentQuoteText"
                            FontSize="12.5"
+                           FontStyle="Italic"
                            LineHeight="18"
                            Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                            TextWrapping="Wrap"
