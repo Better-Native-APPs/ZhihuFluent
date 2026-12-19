@@ -248,9 +248,7 @@ public sealed class ZhihuAuthService : IZhihuAuthService, IDisposable
         var signature = Convert.ToHexString(HMACSHA1.HashData(
             Encoding.UTF8.GetBytes("d1b964811afb40118a12068ff74a12f4"),
             Encoding.UTF8.GetBytes(grantType + clientId + source + timestamp))).ToLowerInvariant();
-        username = username.Trim();
-        if (username.Length == 11 && username[0] == '1' && username.All(char.IsAsciiDigit))
-            username = "+86" + username;
+        username = NormalizeAccount(username);
         var result = await PostOAuthAsync(login,
             new Dictionary<string, string>
             {
@@ -266,6 +264,69 @@ public sealed class ZhihuAuthService : IZhihuAuthService, IDisposable
                 ["utm_source"] = "",
                 ["ref_source"] = "homepage"
             }, cancellationToken, signFirst: true).ConfigureAwait(false);
+        return await CompleteOAuthSignInAsync(login, result, cancellationToken).ConfigureAwait(false);
+    }
+
+    public async Task SendSmsCodeAsync(string phoneNumber, string? captchaText = null,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(phoneNumber);
+        var login = await GetPasswordLoginSessionAsync(cancellationToken).ConfigureAwait(false);
+        if (!string.IsNullOrWhiteSpace(captchaText))
+        {
+            await login.PostFormAsync("/api/v3/oauth/captcha?lang=en",
+                new Dictionary<string, string> { ["input_text"] = captchaText.Trim() },
+                cancellationToken, PasswordLoginHeaders(), signFirst: true).ConfigureAwait(false);
+        }
+        var normalized = NormalizePhoneNumber(phoneNumber);
+        using var content = new FormUrlEncodedContent(new Dictionary<string, string>
+        {
+            ["phone_no"] = normalized,
+            ["sms_type"] = "text"
+        });
+        var formBody = await content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
+        var headers = new Dictionary<string, string>(PasswordLoginHeaders())
+        {
+            ["x-zse-83"] = "3_3.0"
+        };
+        await login.PostStringAsync("https://www.zhihu.com/api/v3/oauth/sms/digits",
+            _signer.EncryptPayload(formBody), "application/x-www-form-urlencoded;charset=UTF-8",
+            cancellationToken, headers, signFirst: true, allowRefresh: false).ConfigureAwait(false);
+    }
+
+    public async Task<ZhihuUser> SignInWithSmsAsync(string phoneNumber, string smsCode,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(phoneNumber);
+        ArgumentException.ThrowIfNullOrWhiteSpace(smsCode);
+        var login = await GetPasswordLoginSessionAsync(cancellationToken).ConfigureAwait(false);
+        const string clientId = "c3cef7c66a1843f8b3a9e6a1e3160e20";
+        const string grantType = "digits";
+        const string source = "com.zhihu.web";
+        var timestamp = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds().ToString(CultureInfo.InvariantCulture);
+        var signature = Convert.ToHexString(HMACSHA1.HashData(
+            Encoding.UTF8.GetBytes("d1b964811afb40118a12068ff74a12f4"),
+            Encoding.UTF8.GetBytes(grantType + clientId + source + timestamp))).ToLowerInvariant();
+        var result = await PostOAuthAsync(login,
+            new Dictionary<string, string>
+            {
+                ["client_id"] = clientId,
+                ["grant_type"] = grantType,
+                ["timestamp"] = timestamp,
+                ["source"] = source,
+                ["signature"] = signature,
+                ["username"] = NormalizePhoneNumber(phoneNumber),
+                ["digits"] = smsCode.Trim(),
+                ["lang"] = "en",
+                ["utm_source"] = "",
+                ["ref_source"] = "homepage"
+            }, cancellationToken, signFirst: true).ConfigureAwait(false);
+        return await CompleteOAuthSignInAsync(login, result, cancellationToken).ConfigureAwait(false);
+    }
+
+    private async Task<ZhihuUser> CompleteOAuthSignInAsync(ZhihuHttpSession login, JsonElement result,
+        CancellationToken cancellationToken)
+    {
         var accessToken = result.Text("access_token");
         if (!login.HasAuthToken && accessToken.Length > 0)
             login.AddCookie("z_c0", accessToken);
@@ -283,6 +344,24 @@ public sealed class ZhihuAuthService : IZhihuAuthService, IDisposable
             _session.ClearCookies();
             throw;
         }
+    }
+
+    private static string NormalizeAccount(string username)
+    {
+        username = username.Trim();
+        return username.Length == 11 && username[0] == '1' && username.All(char.IsAsciiDigit)
+            ? "+86" + username
+            : username;
+    }
+
+    private static string NormalizePhoneNumber(string phoneNumber)
+    {
+        var compact = phoneNumber.Trim().Replace(" ", "", StringComparison.Ordinal).Replace("-", "", StringComparison.Ordinal);
+        if (compact.StartsWith('+'))
+            return compact;
+        return compact.Length == 11 && compact[0] == '1' && compact.All(char.IsAsciiDigit)
+            ? "+86" + compact
+            : "+" + compact;
     }
 
     private async Task<ZhihuHttpSession> GetPasswordLoginSessionAsync(CancellationToken cancellationToken)

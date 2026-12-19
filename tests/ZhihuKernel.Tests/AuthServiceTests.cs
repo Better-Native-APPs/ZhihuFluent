@@ -225,6 +225,43 @@ public sealed class AuthServiceTests
     }
 
     [Fact]
+    public async Task SmsSendAndSignInPostsEncryptedFormAndSavesValidatedUser()
+    {
+        var loginCookies = new CookieContainer();
+        var loginHandler = new TestHttpHandler(loginCookies, SignInResponse(), UdidResponse(),
+            TestHttpHandler.Response(200, """{"success":true}"""),
+            TestHttpHandler.Response(200, """{"access_token":"sms-token"}"""));
+        var mainCookies = new CookieContainer();
+        var mainHandler = new TestHttpHandler(mainCookies, TestHttpHandler.Response(200, MeResponse));
+        using var session = CreateSession(mainCookies, mainHandler);
+        var store = new MemoryCookieStore();
+        using var auth = new ZhihuAuthService(session, store, () => CreateSession(loginCookies, loginHandler));
+
+        await auth.SendSmsCodeAsync("13800138000");
+        var user = await auth.SignInWithSmsAsync("13800138000", "123456");
+
+        Assert.Equal("user-id", user.Id);
+        Assert.Equal("sms-token", store.Saved?.Zc0);
+        Assert.Equal("/api/v3/oauth/sms/digits", loginHandler.Requests[2].Uri.AbsolutePath);
+        Assert.Equal("3_3.0", loginHandler.Requests[2].Headers["x-zse-83"]);
+        Assert.Equal("/api/v3/oauth/sign_in", loginHandler.Requests[3].Uri.AbsolutePath);
+        Assert.Equal("3_3.0", loginHandler.Requests[3].Headers["x-zse-83"]);
+        Assert.Single(mainHandler.Requests);
+        Assert.Equal("/api/v4/me", mainHandler.Requests[0].Uri.AbsolutePath);
+    }
+
+    [Theory]
+    [InlineData("", "123456")]
+    [InlineData("13800138000", "")]
+    public async Task SmsSignInRejectsEmptyInput(string phone, string code)
+    {
+        using var session = new ZhihuHttpSession();
+        using var auth = new ZhihuAuthService(session, new MemoryCookieStore(),
+            () => throw new InvalidOperationException("An HTTP session must not be created for empty SMS input."));
+        await Assert.ThrowsAsync<ArgumentException>(() => auth.SignInWithSmsAsync(phone, code));
+    }
+
+    [Fact]
     public async Task CompleteWebSignInRejectsMissingAuthTokenWithoutNetworkCalls()
     {
         var cookies = new CookieContainer();

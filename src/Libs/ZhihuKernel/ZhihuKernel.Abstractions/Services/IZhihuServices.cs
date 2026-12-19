@@ -29,6 +29,8 @@ public interface IZhihuAuthService
     Task<QrPollResult> PollQrLoginAsync(QrLoginSession session, CancellationToken cancellationToken = default);
     Task<byte[]?> GetSignInCaptchaImageAsync(CancellationToken cancellationToken = default);
     Task<ZhihuUser> SignInWithPasswordAsync(string username, string password, string? captchaText = null, CancellationToken cancellationToken = default);
+    Task SendSmsCodeAsync(string phoneNumber, string? captchaText = null, CancellationToken cancellationToken = default);
+    Task<ZhihuUser> SignInWithSmsAsync(string phoneNumber, string smsCode, CancellationToken cancellationToken = default);
     Task<ZhihuUser> SignInWithCookieStringAsync(string rawCookieHeader, CancellationToken cancellationToken = default);
     ZhihuSessionCookies ExportCookies();
     Task SignOutAsync(CancellationToken cancellationToken = default);
