@@ -63,7 +63,6 @@ public sealed partial class MainWindow : Window
         AppWindow.Changed += OnAppWindowChanged;
         Closed += OnClosed;
         AppRoot.Loaded += OnRootLoaded;
-        AppTitleBar.LayoutUpdated += OnTitleBarLayoutUpdated;
         _settings.Changed += OnSettingsChanged;
         _auth.AuthStateChanged += OnAuthStateChanged;
         _notifications.Updated += OnNotificationsUpdated;
@@ -114,7 +113,6 @@ public sealed partial class MainWindow : Window
             _activePageRefreshButton = null;
         }
         AppWindow.Changed -= OnAppWindowChanged;
-        AppTitleBar.LayoutUpdated -= OnTitleBarLayoutUpdated;
         if (_titleBarRoot is not null) _titleBarRoot.Changed -= OnTitleBarRootChanged;
         DisposeTray();
     }
@@ -572,33 +570,54 @@ public sealed partial class MainWindow : Window
         if (_ready) UpdateTitleBarRegions();
     }
 
-    private void OnAppWindowChanged(AppWindow sender, AppWindowChangedEventArgs args) =>
-        DispatcherQueue.TryEnqueue(UpdateTitleBarRegions);
+    private void OnAppWindowChanged(AppWindow sender, AppWindowChangedEventArgs args)
+    {
+        if (_closed) return;
+        DispatcherQueue?.TryEnqueue(() =>
+        {
+            if (!_closed) UpdateTitleBarRegions();
+        });
+    }
 
     private void OnTitleBarRootChanged(XamlRoot sender, XamlRootChangedEventArgs args) =>
         UpdateTitleBarRegions();
 
     private void UpdateTitleBarRegions()
     {
-        if (AppRoot.XamlRoot is null) return;
-        var scale = AppRoot.XamlRoot.RasterizationScale;
-        var leftInset = AppWindow.TitleBar.LeftInset / scale;
-        var rightInset = AppWindow.TitleBar.RightInset / scale;
-        if (TitleBarLeftInset.Width.Value != leftInset) TitleBarLeftInset.Width = new GridLength(leftInset);
-        if (TitleBarRightInset.Width.Value != rightInset) TitleBarRightInset.Width = new GridLength(rightInset);
-        var regions = new List<RectInt32>();
-        foreach (FrameworkElement element in new FrameworkElement[] { TitleBackButton, SearchBox, AccountButton })
+        if (_closed || AppRoot.XamlRoot is null || !AppRoot.IsLoaded) return;
+        try
         {
-            if (element.Visibility != Visibility.Visible || element.ActualWidth <= 0 || element.ActualHeight <= 0) continue;
-            var point = element.TransformToVisual(AppRoot).TransformPoint(new Windows.Foundation.Point());
-            regions.Add(new RectInt32((int)(point.X * scale), (int)(point.Y * scale),
-                (int)Math.Ceiling(element.ActualWidth * scale), (int)Math.Ceiling(element.ActualHeight * scale)));
+            var scale = AppRoot.XamlRoot.RasterizationScale;
+            if (!double.IsFinite(scale) || scale <= 0) return;
+            var leftInset = Math.Max(0, AppWindow.TitleBar.LeftInset / scale);
+            var rightInset = Math.Max(0, AppWindow.TitleBar.RightInset / scale);
+            if (double.IsFinite(leftInset) && Math.Abs(TitleBarLeftInset.Width.Value - leftInset) > 0.5)
+                TitleBarLeftInset.Width = new GridLength(leftInset);
+            if (double.IsFinite(rightInset) && Math.Abs(TitleBarRightInset.Width.Value - rightInset) > 0.5)
+                TitleBarRightInset.Width = new GridLength(rightInset);
+            var regions = new List<RectInt32>();
+            foreach (FrameworkElement element in new FrameworkElement[] { TitleBackButton, SearchBox, AccountButton })
+            {
+                if (!element.IsLoaded || element.Visibility != Visibility.Visible || element.ActualWidth <= 0 || element.ActualHeight <= 0) continue;
+                var point = element.TransformToVisual(AppRoot).TransformPoint(new Windows.Foundation.Point());
+                if (!double.IsFinite(point.X) || !double.IsFinite(point.Y)) continue;
+                var rx = Math.Max(0, (int)Math.Floor(point.X * scale));
+                var ry = Math.Max(0, (int)Math.Floor(point.Y * scale));
+                var rw = (int)Math.Ceiling(element.ActualWidth * scale);
+                var rh = (int)Math.Ceiling(element.ActualHeight * scale);
+                if (rw > 0 && rh > 0)
+                    regions.Add(new RectInt32(rx, ry, rw, rh));
+            }
+            var nextRegions = regions.ToArray();
+            if (_titleBarRegions.SequenceEqual(nextRegions)) return;
+            _titleBarRegions = nextRegions;
+            InputNonClientPointerSource.GetForWindowId(AppWindow.Id)
+                .SetRegionRects(NonClientRegionKind.Passthrough, nextRegions);
         }
-        var nextRegions = regions.ToArray();
-        if (_titleBarRegions.SequenceEqual(nextRegions)) return;
-        _titleBarRegions = nextRegions;
-        InputNonClientPointerSource.GetForWindowId(AppWindow.Id)
-            .SetRegionRects(NonClientRegionKind.Passthrough, nextRegions);
+        catch
+        {
+            // Ignore transient window-resize/DPI races.
+        }
     }
 
     private static string FormatCompactCount(int value) => value switch

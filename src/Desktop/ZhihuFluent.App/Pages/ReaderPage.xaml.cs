@@ -104,7 +104,16 @@ public sealed partial class ReaderPage : Page
     private Flyout? _openAuthorFlyout;
 
     private bool HasQuestionContext => !string.IsNullOrWhiteSpace(_questionId) && _request.Kind != ZhihuContentKind.Article;
-    private bool CanUseInlineCommentsSidebar => ActualWidth >= 1120;
+    private bool CanUseInlineCommentsSidebar => ComputeFreeSideWidth(ActualWidth) >= 356;
+
+    private double ComputeFreeSideWidth(double width)
+    {
+        if (width <= 0) width = 1280;
+        var horizontalPad = width < 700 ? 14.0 : 20.0;
+        var targetCenterWidth = Math.Clamp(Math.Max(940, _settings.Current.ReadingWidth), 680, 1020);
+        var effectiveCenterWidth = Math.Min(targetCenterWidth, Math.Max(320, width - horizontalPad * 2));
+        return Math.Max(0, (width - effectiveCenterWidth) / 2.0);
+    }
 
     public ReaderPage()
     {
@@ -816,8 +825,17 @@ public sealed partial class ReaderPage : Page
         double bestOverlap = -1;
         foreach (var entry in _streamEntries)
         {
-            if (entry.Card.Visibility != Visibility.Visible || entry.Card.ActualHeight <= 0) continue;
-            var top = entry.Card.TransformToVisual(ReaderScroll).TransformPoint(new Windows.Foundation.Point(0, 0)).Y;
+            if (!entry.Card.IsLoaded || entry.Card.Visibility != Visibility.Visible || entry.Card.ActualHeight <= 0) continue;
+            double top;
+            try
+            {
+                top = entry.Card.TransformToVisual(ReaderScroll).TransformPoint(new Windows.Foundation.Point(0, 0)).Y;
+            }
+            catch
+            {
+                continue;
+            }
+            if (!double.IsFinite(top)) continue;
             var bottom = top + entry.Card.ActualHeight;
             if (top <= focalY && bottom >= focalY)
             {
@@ -835,7 +853,7 @@ public sealed partial class ReaderPage : Page
         if (best is not null && !ReferenceEquals(best, _activeEntry))
             SetActiveEntry(best, immediateCommentsSync: false);
 
-        if (_activeEntry is not null && _activeEntry.AuthorBar.ActualHeight > 0)
+        if (_activeEntry is not null && _activeEntry.AuthorBar.IsLoaded && _activeEntry.AuthorBar.ActualHeight > 0)
         {
             var leftAuthorVisible = LeftSidebarScroll.Visibility == Visibility.Visible
                 && ActiveAuthorCard.Visibility == Visibility.Visible;
@@ -846,12 +864,22 @@ public sealed partial class ReaderPage : Page
             }
             else
             {
-                var authorBottom = _activeEntry.AuthorBar
-                    .TransformToVisual(ReaderScroll)
-                    .TransformPoint(new Windows.Foundation.Point(0, _activeEntry.AuthorBar.ActualHeight)).Y;
-                var shouldShow = authorBottom < 4;
-                if (shouldShow != _dockAuthorVisible)
-                    AnimateDockAuthor(shouldShow);
+                try
+                {
+                    var authorBottom = _activeEntry.AuthorBar
+                        .TransformToVisual(ReaderScroll)
+                        .TransformPoint(new Windows.Foundation.Point(0, _activeEntry.AuthorBar.ActualHeight)).Y;
+                    if (double.IsFinite(authorBottom))
+                    {
+                        var shouldShow = authorBottom < 4;
+                        if (shouldShow != _dockAuthorVisible)
+                            AnimateDockAuthor(shouldShow);
+                    }
+                }
+                catch
+                {
+                    // Ignore transient transform race during layout/unload.
+                }
             }
         }
     }
@@ -948,11 +976,12 @@ public sealed partial class ReaderPage : Page
 
         // Left pinned sidebar only appears when there is genuine zero-overlap space on the left
         var showLeftSidebar = hasQuestion && freeSide >= 336;
-        // Far-right pinned normal comments sidebar on wide screens (>= 1120px) — independent overlay, NEVER shifts center
-        var canShowInlineComments = width >= 1120;
+        // Far-right pinned normal comments sidebar ONLY when there is genuine non-overlapping space on the right!
+        // On smaller windows without dedicated right space, right sidebar collapses cleanly and comments open as a floating modal.
+        var canShowInlineComments = freeSide >= 356;
         var hasInlineCommentsContent = _activeEntry is not null || (_inlineCommentsShowingQuestion && !string.IsNullOrWhiteSpace(_questionId));
         var showInlineComments = canShowInlineComments && !_inlineCommentsCollapsed && hasInlineCommentsContent;
-        var inlineCommentsWidth = freeSide >= 380 ? 352.0 : freeSide >= 352 ? 344.0 : 336.0;
+        var inlineCommentsWidth = freeSide >= 380 ? 352.0 : freeSide >= 364 ? 344.0 : 336.0;
         var verticalDock = width >= 960;
 
         var nextTier = showLeftSidebar
@@ -1106,12 +1135,33 @@ public sealed partial class ReaderPage : Page
         }
     }
 
+    private Panel? _pendingQuestionHost;
+
     private void MoveQuestionHeaderTo(Panel targetHost)
     {
-        if (ReferenceEquals(QuestionContextHeader.Parent, targetHost)) return;
-        if (QuestionContextHeader.Parent is Panel oldParent)
-            oldParent.Children.Remove(QuestionContextHeader);
-        targetHost.Children.Insert(0, QuestionContextHeader);
+        if (ReferenceEquals(QuestionContextHeader.Parent, targetHost))
+        {
+            _pendingQuestionHost = null;
+            return;
+        }
+        // Defer reparenting out of SizeChanged/layout passes so WinUI never hits a mid-layout E_INVALIDARG fast-fail!
+        _pendingQuestionHost = targetHost;
+        DispatcherQueue?.TryEnqueue(() =>
+        {
+            try
+            {
+                if (!_loaded || _pendingQuestionHost is not { } dest) return;
+                if (ReferenceEquals(QuestionContextHeader.Parent, dest)) return;
+                if (QuestionContextHeader.Parent is Panel oldParent)
+                    oldParent.Children.Remove(QuestionContextHeader);
+                if (!dest.Children.Contains(QuestionContextHeader))
+                    dest.Children.Insert(0, QuestionContextHeader);
+            }
+            catch
+            {
+                // Ignore transient detach races during rapid navigation/resize.
+            }
+        });
     }
 
     private void ApplyQuestionHeaderLayout(bool inSidebar, bool compact)
@@ -1144,8 +1194,18 @@ public sealed partial class ReaderPage : Page
         _authorHoverTimer.IsRepeating = false;
         _authorHoverTimer.Tick += (_, _) =>
         {
-            if (_authorHoverAnchor is not null && _authorHoverEntry is not null && _loaded)
-                ShowAuthorCardFlyout(_authorHoverAnchor, _authorHoverEntry, placement);
+            try
+            {
+                if (_authorHoverAnchor is { IsLoaded: true, XamlRoot: not null, Visibility: Visibility.Visible } a &&
+                    _authorHoverEntry is not null && _loaded)
+                {
+                    ShowAuthorCardFlyout(a, _authorHoverEntry, placement);
+                }
+            }
+            catch
+            {
+                // Ignore detached element flyout races.
+            }
         };
         _authorHoverTimer.Start();
     }
@@ -1262,7 +1322,15 @@ public sealed partial class ReaderPage : Page
             Content = root
         };
         _openAuthorFlyout = flyout;
-        flyout.ShowAt(anchor);
+        try
+        {
+            if (anchor.IsLoaded && anchor.XamlRoot is not null && anchor.Visibility == Visibility.Visible)
+                flyout.ShowAt(anchor);
+        }
+        catch
+        {
+            // Ignore detached element flyout races.
+        }
     }
 
     private StackPanel BuildStatColumn(string label, string value, int col)

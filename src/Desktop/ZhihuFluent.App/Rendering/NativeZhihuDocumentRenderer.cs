@@ -432,7 +432,14 @@ public sealed class NativeZhihuDocumentRenderer(
             dq.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
             {
                 redrawQueued = false;
-                RedrawDashedUnderlines(force);
+                try
+                {
+                    RedrawDashedUnderlines(force);
+                }
+                catch
+                {
+                    // Ignore transient detach/layout races during rapid window resize.
+                }
             });
         }
 

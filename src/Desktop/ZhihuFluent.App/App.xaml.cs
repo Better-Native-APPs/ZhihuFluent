@@ -25,12 +25,16 @@ public partial class App : Application
     {
         UnhandledException += (_, args) =>
         {
-            try
-            {
-                var log = Path.Combine(Path.GetTempPath(), "ZhihuFluent-crash.log");
-                File.AppendAllText(log, $"[{DateTimeOffset.Now:O}] {args.Message}\n{args.Exception}\n\n");
-            }
-            catch { }
+            LogCrash($"[WinUI] {args.Message}", args.Exception);
+        };
+        AppDomain.CurrentDomain.UnhandledException += (_, args) =>
+        {
+            LogCrash("[AppDomain]", args.ExceptionObject as Exception);
+        };
+        TaskScheduler.UnobservedTaskException += (_, args) =>
+        {
+            LogCrash("[UnobservedTask]", args.Exception);
+            args.SetObserved();
         };
         InitializeComponent();
         var services = new ServiceCollection();
@@ -156,5 +160,15 @@ public partial class App : Application
             Services.Dispose();
             Exit();
         }
+    }
+
+    private static void LogCrash(string tag, Exception? ex)
+    {
+        try
+        {
+            var log = Path.Combine(Path.GetTempPath(), "ZhihuFluent-crash.log");
+            File.AppendAllText(log, $"[{DateTimeOffset.Now:O}] {tag}\n{ex}\n\n");
+        }
+        catch { }
     }
 }
