@@ -9,33 +9,54 @@
             <RowDefinition Height="48" />
             <RowDefinition Height="*" />
         </Grid.RowDefinitions>
-        <Grid x:Name="AppTitleBar" Padding="12,0,148,0" Background="Transparent" SizeChanged="AppTitleBar_SizeChanged">
+        <Grid x:Name="AppTitleBar" Background="Transparent" SizeChanged="AppTitleBar_SizeChanged">
             <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="Auto" />
-                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition x:Name="TitleBarLeftInset" Width="0" />
                 <ColumnDefinition Width="*" />
-                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition x:Name="TitleBarRightInset" Width="0" />
             </Grid.ColumnDefinitions>
-            <Button x:Name="TitleBackButton" Width="36" Height="32" IsEnabled="False"
-                    Background="Transparent" BorderThickness="0" Click="TitleBackButton_Click"
-                    ToolTipService.ToolTip="收起阅读 (Esc)" AutomationProperties.Name="返回信息流">
-                <icons:SymbolIcon Symbol="ArrowLeft" FontSize="16" />
-            </Button>
-            <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center" Margin="8,0,20,0">
-                <icons:SymbolIcon Symbol="BookOpen" FontSize="19" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" />
-                <TextBlock Text="知阅" FontSize="14" FontWeight="SemiBold" VerticalAlignment="Center" />
-            </StackPanel>
-            <AutoSuggestBox x:Name="SearchBox" Grid.Column="2" MaxWidth="480" MinWidth="120"
-                            HorizontalAlignment="Stretch" VerticalAlignment="Center"
-                            PlaceholderText="搜索知乎，发现好问题" QueryIcon="Find" QuerySubmitted="SearchBox_QuerySubmitted"
-                            AutomationProperties.Name="搜索知乎" />
-            <StackPanel Grid.Column="3" Orientation="Horizontal" Spacing="8" Margin="16,0,0,0" VerticalAlignment="Center">
-                <Button x:Name="ThemeButton" Background="Transparent" BorderThickness="0"
-                        Click="ThemeButton_Click" ToolTipService.ToolTip="切换浅色 / 深色" AutomationProperties.Name="切换主题">
-                    <icons:SymbolIcon Symbol="DarkTheme" FontSize="18" />
+            <Grid Grid.Column="1" Padding="12,0,12,0" SizeChanged="AppTitleBar_SizeChanged">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <Grid.ChildrenTransitions>
+                    <TransitionCollection><RepositionThemeTransition IsStaggeringEnabled="False" /></TransitionCollection>
+                </Grid.ChildrenTransitions>
+                <Button x:Name="TitleBackButton" Style="{StaticResource RootChromeBackButtonStyle}"
+                        Visibility="Collapsed" Margin="0,0,8,0" Click="TitleBackButton_Click"
+                        SizeChanged="AppTitleBar_SizeChanged" ToolTipService.ToolTip="返回 (Esc)"
+                        AutomationProperties.Name="返回" />
+                <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center" Margin="0,0,24,0">
+                    <Border Width="24" Height="24" CornerRadius="6">
+                        <Border.Background>
+                            <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
+                                <GradientStop Color="#1772F6" Offset="0" />
+                                <GradientStop Color="#005CE6" Offset="1" />
+                            </LinearGradientBrush>
+                        </Border.Background>
+                        <TextBlock Text="知" FontFamily="Microsoft YaHei UI" FontWeight="Bold" FontSize="13"
+                                   Foreground="White" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                    </Border>
+                    <TextBlock Text="知阅" FontSize="13" FontWeight="SemiBold" VerticalAlignment="Center" />
+                </StackPanel>
+                <AutoSuggestBox x:Name="SearchBox" Grid.Column="2" MaxWidth="420" MinWidth="120" Height="32"
+                                HorizontalAlignment="Stretch" VerticalAlignment="Center" Margin="0,0,16,0"
+                                PlaceholderText="搜索知乎，发现好问题" QueryIcon="Find"
+                                TextChanged="SearchBox_TextChanged" QuerySubmitted="SearchBox_QuerySubmitted"
+                                SizeChanged="AppTitleBar_SizeChanged" AutomationProperties.Name="搜索知乎" />
+                <Button x:Name="AccountButton" Grid.Column="3" Style="{StaticResource FluentSubtleButtonStyle}"
+                        Background="Transparent" BorderThickness="0" Padding="10,4" CornerRadius="4"
+                        VerticalAlignment="Center" Click="AccountButton_Click" SizeChanged="AppTitleBar_SizeChanged">
+                    <StackPanel Orientation="Horizontal" Spacing="6">
+                        <icons:SymbolIcon Symbol="Person" FontSize="16" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                        <TextBlock x:Name="AccountButtonText" Text="登录" FontSize="13" MaxWidth="100"
+                                   TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                    </StackPanel>
                 </Button>
-                <Button x:Name="AccountButton" Content="登录" Click="AccountButton_Click" />
-            </StackPanel>
+            </Grid>
         </Grid>
         <NavigationView x:Name="NavView" Grid.Row="1" PaneDisplayMode="Auto" OpenPaneLength="210"
                         IsBackButtonVisible="Collapsed" IsSettingsVisible="False"

@@ -45,12 +45,13 @@ internal static class ZhihuJson
         return voting switch { "1" or "up" => ZhihuVoteType.Up, "-1" or "down" => ZhihuVoteType.Down, _ => ZhihuVoteType.Neutral };
     }
 
-    internal static ZhihuPagedResult<T> Page<T>(JsonElement root, Func<JsonElement, T> map)
+    internal static ZhihuPagedResult<T> Page<T>(JsonElement root, Func<JsonElement, T> map,
+        Func<JsonElement, bool>? filter = null)
     {
         var paging = root.Get("paging");
         var next = Optional(paging.Text("next"));
         int? total = int.TryParse(First(paging.Text("totals"), root.Text("totals")), out var count) ? count : null;
-        return new(root.Data().Select(map).ToArray(), paging.Get("is_end").ValueKind == JsonValueKind.Undefined
+        return new(root.Data().Where(e => filter?.Invoke(e) ?? true).Select(map).ToArray(), paging.Get("is_end").ValueKind == JsonValueKind.Undefined
             ? next is null : paging.Flag("is_end"), next, total);
     }
 
@@ -72,8 +73,11 @@ internal static class ZhihuJson
         var kind = Kind(target.Text("type"));
         var question = target.Get("question");
         var html = target.Text("content");
-        var title = First(target.Text("title"), question.Text("title"));
-        var excerpt = parser.ExtractPlainText(First(target.Text("excerpt"), target.Text("excerpt_new"), html));
+        var highlight = entry.Get("highlight");
+        var rawTitle = First(highlight.Text("title"), target.Text("title"), question.Text("title"), question.Text("name"),
+            kind == ZhihuContentKind.Question ? target.Text("name") : "");
+        var title = parser.ExtractPlainText(rawTitle, 240);
+        var excerpt = parser.ExtractPlainText(First(highlight.Text("description"), target.Text("excerpt"), target.Text("excerpt_new"), html));
         return new(First(entry.Text("id"), target.Text("id")), kind, title, excerpt, html,
             kind == ZhihuContentKind.Question ? target.Text("id") : question.Text("id"), target.Text("id"),
             User(target.Get("author")), target.Number("voteup_count"), target.Number("comment_count"), target.Number("thanks_count"),

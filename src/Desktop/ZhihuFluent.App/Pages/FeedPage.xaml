@@ -2,7 +2,8 @@
     x:Class="ZhihuFluent.App.Pages.FeedPage"
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-    xmlns:controls="using:ZhihuFluent.App.Controls">
+    xmlns:controls="using:ZhihuFluent.App.Controls"
+    xmlns:icons="using:FluentIcons.WinUI">
     <Grid Padding="20,16,20,20" RowSpacing="12">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
@@ -15,7 +16,14 @@
                     <Button Content="一键登录" Click="Login_Click" />
                 </InfoBar.ActionButton>
             </InfoBar>
-            <InfoBar x:Name="FeedNotice" IsOpen="False" Severity="Warning" />
+            <InfoBar x:Name="FeedNotice" IsOpen="False" Severity="Warning">
+                <InfoBar.ActionButton>
+                    <Button x:Name="FeedVerifyButton" Content="打开知乎安全验证" Visibility="Collapsed" Click="FeedVerify_Click" />
+                </InfoBar.ActionButton>
+                <StackPanel x:Name="FeedRecoveryActions" Orientation="Horizontal" Visibility="Collapsed">
+                    <Button Content="重试" Click="RefreshFeed_Click" />
+                </StackPanel>
+            </InfoBar>
         </StackPanel>
         <Grid x:Name="FeedLayout" Grid.Row="1" SizeChanged="FeedLayout_SizeChanged">
             <Grid.ColumnDefinitions>
@@ -30,13 +38,17 @@
                     <RowDefinition Height="Auto" />
                     <RowDefinition Height="*" />
                 </Grid.RowDefinitions>
-                <Grid>
+                <Grid ColumnSpacing="12">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
                     <TextBlock x:Name="FeedTitle" Text="推荐" Style="{StaticResource SubtitleTextBlockStyle}" VerticalAlignment="Center" />
-                    <Button Content="刷新" HorizontalAlignment="Right" Click="RefreshFeed_Click" />
+                    <Button Grid.Column="1" Content="刷新" Click="RefreshFeed_Click" />
                 </Grid>
                 <ComboBox x:Name="CollectionPicker" Grid.Row="1" Header="收藏夹" HorizontalAlignment="Stretch"
                           Visibility="Collapsed" SelectionChanged="CollectionPicker_SelectionChanged" />
-                <ScrollViewer x:Name="FeedScroll" Grid.Row="2" HorizontalScrollBarVisibility="Disabled">
+                <ScrollViewer x:Name="FeedScroll" Grid.Row="2" HorizontalScrollBarVisibility="Disabled" HorizontalContentAlignment="Stretch">
                     <StackPanel Spacing="12">
                         <ProgressRing x:Name="FeedBusy" IsActive="False" Width="28" Height="28" />
                         <StackPanel x:Name="FeedCards" Spacing="12">
@@ -45,6 +57,7 @@
                             </StackPanel.ChildrenTransitions>
                         </StackPanel>
                         <TextBlock x:Name="EmptyFeed" Text="暂时没有内容，试试刷新或热榜" TextWrapping="Wrap"
+                                   Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                                    HorizontalAlignment="Center" Visibility="Collapsed" />
                         <Button x:Name="MoreFeedButton" Content="加载更多" HorizontalAlignment="Center" Click="MoreFeed_Click" Visibility="Collapsed" />
                     </StackPanel>
@@ -71,10 +84,18 @@
                         </Grid>
                         <CommandBar x:Name="ReaderCommands" Grid.Row="1" DefaultLabelPosition="Right" IsOpen="False"
                                     Background="{ThemeResource QuietReadingSurfaceBrush}">
-                            <AppBarButton x:Name="UpvoteButton" Icon="Like" Label="赞同" Click="Upvote_Click" />
-                            <AppBarButton x:Name="DownvoteButton" Icon="Dislike" Label="反对" Click="Downvote_Click" />
-                            <AppBarButton Icon="Comment" Label="评论" Click="Comments_Click" />
-                            <AppBarButton Icon="Favorite" Label="收藏" Click="Bookmark_Click" />
+                            <AppBarButton x:Name="UpvoteButton" Label="赞同" Click="Upvote_Click">
+                                <AppBarButton.Icon><icons:SymbolIcon Symbol="ThumbLike" /></AppBarButton.Icon>
+                            </AppBarButton>
+                            <AppBarButton x:Name="DownvoteButton" Label="反对" Click="Downvote_Click">
+                                <AppBarButton.Icon><icons:SymbolIcon Symbol="ThumbDislike" /></AppBarButton.Icon>
+                            </AppBarButton>
+                            <AppBarButton Label="评论" Click="Comments_Click">
+                                <AppBarButton.Icon><icons:SymbolIcon Symbol="Comment" /></AppBarButton.Icon>
+                            </AppBarButton>
+                            <AppBarButton Label="收藏" Click="Bookmark_Click">
+                                <AppBarButton.Icon><icons:SymbolIcon Symbol="Bookmark" /></AppBarButton.Icon>
+                            </AppBarButton>
                             <CommandBar.SecondaryCommands>
                                 <AppBarButton Icon="Refresh" Label="刷新" Click="RefreshArticle_Click" />
                                 <AppBarButton Icon="FullScreen" Label="专注模式" Click="Focus_Click" />

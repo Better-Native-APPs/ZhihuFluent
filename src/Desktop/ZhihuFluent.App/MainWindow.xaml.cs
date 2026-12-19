@@ -23,6 +23,10 @@ public sealed partial class MainWindow : Window
     private readonly IZhihuAuthService _auth;
     private readonly WindowsNotificationService _notifications;
     private readonly TrayService _tray = new();
+    private readonly List<string> _recentSearches = [];
+    private static readonly string[] SearchSuggestions = ["Windows 11", "人工智能", "阅读", "科技", "生活方式"];
+    private XamlRoot? _titleBarRoot;
+    private RectInt32[] _titleBarRegions = [];
     private bool _ready;
     private bool _loginOpen;
 
@@ -39,18 +43,24 @@ public sealed partial class MainWindow : Window
         var iconPath = Path.Combine(AppContext.BaseDirectory, "Assets", "app.ico");
         if (File.Exists(iconPath)) AppWindow.SetIcon(iconPath);
         AppWindow.Closing += OnClosing;
+        AppWindow.Changed += OnAppWindowChanged;
         Closed += OnClosed;
         AppRoot.Loaded += OnRootLoaded;
+        AppTitleBar.LayoutUpdated += OnTitleBarLayoutUpdated;
         _settings.Changed += OnSettingsChanged;
         _auth.AuthStateChanged += OnAuthStateChanged;
         _notifications.Updated += OnNotificationsUpdated;
         ApplyTheme();
+        UpdateSearchSuggestions("");
+        AccountButtonText.Text = _auth.CurrentUser?.Name ?? "登录";
         _ready = true;
         NavView.SelectedItem = NavView.MenuItems[0];
     }
 
     private void OnRootLoaded(object sender, RoutedEventArgs args)
     {
+        _titleBarRoot = AppRoot.XamlRoot;
+        if (_titleBarRoot is not null) _titleBarRoot.Changed += OnTitleBarRootChanged;
         UpdateTitleBarRegions();
         try { if (!_tray.IsAvailable) _tray.Initialize(this, _notifications); }
         catch (Exception ex) { ShowNotice("托盘初始化失败", ex.Message); }
@@ -71,6 +81,9 @@ public sealed partial class MainWindow : Window
         _settings.Changed -= OnSettingsChanged;
         _auth.AuthStateChanged -= OnAuthStateChanged;
         _notifications.Updated -= OnNotificationsUpdated;
+        AppWindow.Changed -= OnAppWindowChanged;
+        AppTitleBar.LayoutUpdated -= OnTitleBarLayoutUpdated;
+        if (_titleBarRoot is not null) _titleBarRoot.Changed -= OnTitleBarRootChanged;
         _notifications.Dispose();
         DisposeTray();
     }
@@ -109,7 +122,7 @@ public sealed partial class MainWindow : Window
 
     private async void AccountButton_Click(object sender, RoutedEventArgs args)
     {
-        if (_auth.IsAuthenticated) ContentFrame.Navigate(typeof(SettingsPage));
+        if (_auth.IsAuthenticated) SelectSettings();
         else
         {
             try { await ShowLoginAsync(); }
@@ -119,7 +132,7 @@ public sealed partial class MainWindow : Window
 
     private void OnAuthStateChanged(object? sender, ZhihuUser? user) => DispatcherQueue.TryEnqueue(() =>
     {
-        AccountButton.Content = user?.Name ?? "登录";
+        AccountButtonText.Text = user?.Name ?? "登录";
         AccountNavItem.Content = user is null ? "登录 / 账号" : $"账号 · {user.Name}";
         if (ContentFrame.Content is FeedPage feed) feed.OnAuthChanged();
     });
@@ -139,17 +152,8 @@ public sealed partial class MainWindow : Window
         _ => ElementTheme.Default
     };
 
-    private void ThemeButton_Click(object sender, RoutedEventArgs args)
-    {
-        try
-        {
-            _settings.Update(_settings.Current with
-            {
-                ThemeMode = AppRoot.ActualTheme == ElementTheme.Dark ? ThemeMode.Light : ThemeMode.Dark
-            });
-        }
-        catch (Exception ex) { ShowNotice("主题设置未保存", ex.Message); }
-    }
+    private void SelectSettings() => NavView.SelectedItem =
+        NavView.FooterMenuItems.OfType<NavigationViewItem>().First(item => (string?)item.Tag == "settings");
 
     private async void NavView_SelectionChanged(NavigationView sender, NavigationViewSelectionChangedEventArgs args)
     {
@@ -169,26 +173,72 @@ public sealed partial class MainWindow : Window
         else ContentFrame.Navigate(typeof(FeedPage), new FeedNavigationRequest(tag));
     }
 
-    private void SearchBox_QuerySubmitted(AutoSuggestBox sender, AutoSuggestBoxQuerySubmittedEventArgs args)
+    private void SearchBox_TextChanged(AutoSuggestBox sender, AutoSuggestBoxTextChangedEventArgs args)
     {
-        if (!string.IsNullOrWhiteSpace(args.QueryText))
-            ContentFrame.Navigate(typeof(FeedPage), new FeedNavigationRequest("search", args.QueryText.Trim()));
+        if (args.Reason == AutoSuggestionBoxTextChangeReason.UserInput)
+            UpdateSearchSuggestions(sender.Text);
+    }
+
+    private void UpdateSearchSuggestions(string text)
+    {
+        var query = text.Trim();
+        SearchBox.ItemsSource = _recentSearches.Concat(SearchSuggestions)
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .Where(item => query.Length == 0 || item.Contains(query, StringComparison.OrdinalIgnoreCase))
+            .Take(8).ToArray();
+    }
+
+    private async void SearchBox_QuerySubmitted(AutoSuggestBox sender, AutoSuggestBoxQuerySubmittedEventArgs args)
+    {
+        var query = (args.ChosenSuggestion as string ?? args.QueryText).Trim();
+        if (query.Length == 0) return;
+        _recentSearches.RemoveAll(item => string.Equals(item, query, StringComparison.OrdinalIgnoreCase));
+        _recentSearches.Insert(0, query);
+        if (_recentSearches.Count > 12) _recentSearches.RemoveAt(_recentSearches.Count - 1);
+        sender.Text = query;
+        UpdateSearchSuggestions(query);
+        NavView.SelectedItem = null;
+        var request = new FeedNavigationRequest("search", query);
+        if (ContentFrame.Content is FeedPage feed) await feed.LoadRequestAsync(request);
+        else ContentFrame.Navigate(typeof(FeedPage), request);
+        SetReaderBack(false);
     }
 
     public void OpenTarget(ZhihuContentKind kind, string id) =>
         ContentFrame.Navigate(typeof(FeedPage), new FeedNavigationRequest("hot", TargetKind: kind, TargetId: id));
 
-    public void SetReaderBack(bool active) => TitleBackButton.IsEnabled = active;
+    public void SetReaderBack(bool active)
+    {
+        var visibility = active || ContentFrame.Content is FeedPage { IsSearchMode: true }
+            ? Visibility.Visible : Visibility.Collapsed;
+        if (TitleBackButton.Visibility == visibility) return;
+        TitleBackButton.Visibility = visibility;
+        UpdateTitleBarRegions();
+        DispatcherQueue.TryEnqueue(UpdateTitleBarRegions);
+    }
+
     private void ContentFrame_Navigated(object sender, NavigationEventArgs args) =>
         SetReaderBack(ContentFrame.Content is FeedPage { HasActiveArticle: true });
-    private void TitleBackButton_Click(object sender, RoutedEventArgs args) =>
-        (ContentFrame.Content as FeedPage)?.CloseReader();
+    private void TitleBackButton_Click(object sender, RoutedEventArgs args) => GoBackToFeed();
+
+    private void GoBackToFeed()
+    {
+        if (ContentFrame.Content is not FeedPage feed) return;
+        if (feed.HasActiveArticle) feed.CloseReader();
+        else if (feed.IsSearchMode)
+        {
+            SearchBox.Text = "";
+            UpdateSearchSuggestions("");
+            NavView.SelectedItem = NavView.MenuItems[0];
+        }
+    }
 
     private void AppRoot_KeyDown(object sender, KeyRoutedEventArgs args)
     {
-        if (args.Key == VirtualKey.Escape && ContentFrame.Content is FeedPage { HasActiveArticle: true } feed)
+        if (args.Key == VirtualKey.Escape &&
+            ContentFrame.Content is FeedPage feed && (feed.HasActiveArticle || feed.IsSearchMode))
         {
-            feed.CloseReader();
+            GoBackToFeed();
             args.Handled = true;
         }
     }
@@ -198,18 +248,37 @@ public sealed partial class MainWindow : Window
         if (_ready) UpdateTitleBarRegions();
     }
 
+    private void OnTitleBarLayoutUpdated(object? sender, object args)
+    {
+        if (_ready) UpdateTitleBarRegions();
+    }
+
+    private void OnAppWindowChanged(AppWindow sender, AppWindowChangedEventArgs args) =>
+        DispatcherQueue.TryEnqueue(UpdateTitleBarRegions);
+
+    private void OnTitleBarRootChanged(XamlRoot sender, XamlRootChangedEventArgs args) =>
+        UpdateTitleBarRegions();
+
     private void UpdateTitleBarRegions()
     {
         if (AppRoot.XamlRoot is null) return;
         var scale = AppRoot.XamlRoot.RasterizationScale;
+        var leftInset = AppWindow.TitleBar.LeftInset / scale;
+        var rightInset = AppWindow.TitleBar.RightInset / scale;
+        if (TitleBarLeftInset.Width.Value != leftInset) TitleBarLeftInset.Width = new GridLength(leftInset);
+        if (TitleBarRightInset.Width.Value != rightInset) TitleBarRightInset.Width = new GridLength(rightInset);
         var regions = new List<RectInt32>();
-        foreach (FrameworkElement element in new FrameworkElement[] { TitleBackButton, SearchBox, ThemeButton, AccountButton })
+        foreach (FrameworkElement element in new FrameworkElement[] { TitleBackButton, SearchBox, AccountButton })
         {
+            if (element.Visibility != Visibility.Visible || element.ActualWidth <= 0 || element.ActualHeight <= 0) continue;
             var point = element.TransformToVisual(AppRoot).TransformPoint(new Windows.Foundation.Point());
             regions.Add(new RectInt32((int)(point.X * scale), (int)(point.Y * scale),
                 (int)Math.Ceiling(element.ActualWidth * scale), (int)Math.Ceiling(element.ActualHeight * scale)));
         }
+        var nextRegions = regions.ToArray();
+        if (_titleBarRegions.SequenceEqual(nextRegions)) return;
+        _titleBarRegions = nextRegions;
         InputNonClientPointerSource.GetForWindowId(AppWindow.Id)
-            .SetRegionRects(NonClientRegionKind.Passthrough, regions.ToArray());
+            .SetRegionRects(NonClientRegionKind.Passthrough, nextRegions);
     }
 }

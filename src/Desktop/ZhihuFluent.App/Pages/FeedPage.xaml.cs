@@ -7,8 +7,11 @@ using Microsoft.UI.Xaml.Navigation;
 using ZhihuFluent.App.Controls;
 using ZhihuFluent.App.Rendering;
 using ZhihuFluent.App.Services;
+using ZhihuKernel.Abstractions;
 using ZhihuKernel.Abstractions.Models;
 using ZhihuKernel.Abstractions.Services;
+using FluentSymbol = FluentIcons.Common.Symbol;
+using FluentSymbolIcon = FluentIcons.WinUI.SymbolIcon;
 
 namespace ZhihuFluent.App.Pages;
 
@@ -36,6 +39,7 @@ public sealed partial class FeedPage : Page
     private CommentsPaneControl? _inlineComments;
     private string? _nextUrl;
     private string? _collectionId;
+    private string? _verificationUrl;
     private int _offset;
     private bool _feedLoading;
     private bool _collectionsLoading;
@@ -44,6 +48,7 @@ public sealed partial class FeedPage : Page
 
     public ReadingArticle? ActiveArticle { get; private set; }
     public bool HasActiveArticle => _activeItem is not null;
+    public bool IsSearchMode => _request.Kind == "search";
 
     public FeedPage()
     {
@@ -61,6 +66,14 @@ public sealed partial class FeedPage : Page
     {
         if (args.Parameter is FeedNavigationRequest request) _request = request;
         base.OnNavigatedTo(args);
+    }
+
+    public async Task LoadRequestAsync(FeedNavigationRequest request)
+    {
+        _request = request;
+        _collectionId = null;
+        App.Current.MainWindow?.SetReaderBack(HasActiveArticle);
+        if (_loaded) await LoadFeedAsync(reset: true);
     }
 
     private async void OnLoaded(object sender, RoutedEventArgs args)
@@ -129,6 +142,8 @@ public sealed partial class FeedPage : Page
             _nextUrl = null;
             _offset = 0;
             FeedNotice.IsOpen = false;
+            FeedVerifyButton.Visibility = Visibility.Collapsed;
+            FeedRecoveryActions.Visibility = Visibility.Collapsed;
             EmptyFeed.Visibility = Visibility.Collapsed;
             CollectionPicker.Visibility = Visibility.Collapsed;
         }
@@ -200,6 +215,14 @@ public sealed partial class FeedPage : Page
             EmptyFeed.Visibility = _feedIds.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested) { }
+        catch (ZhihuApiException ex) when (ex.Kind == ZhihuErrorKind.RiskControlChallenge || ex.ZhihuErrorCode == 40352)
+        {
+            if (!token.IsCancellationRequested)
+            {
+                ShowRiskChallenge(ex.RedirectUrl);
+                MoreFeedButton.Visibility = Visibility.Collapsed;
+            }
+        }
         catch (Exception ex)
         {
             if (!token.IsCancellationRequested)
@@ -258,23 +281,32 @@ public sealed partial class FeedPage : Page
         if (!_feedIds.Add(key)) return;
         var body = new StackPanel { Spacing = 12 };
         var content = new StackPanel { Spacing = 10 };
-        content.Children.Add(new TextBlock
+        content.Children.Add(new Border
         {
-            Text = item.Kind == ZhihuContentKind.Article ? "[文章]" : "[问题]",
-            FontSize = 12
+            Style = (Style)Application.Current.Resources["FeedTagStyle"],
+            Child = new TextBlock
+            {
+                Text = item.Kind == ZhihuContentKind.Article ? "文章" : "问题",
+                Style = (Style)Application.Current.Resources["FeedMetadataTextStyle"]
+            }
         });
         content.Children.Add(new TextBlock
         {
-            Text = item.Title, TextWrapping = TextWrapping.Wrap, FontSize = 20,
-            FontWeight = Microsoft.UI.Text.FontWeights.SemiBold
+            Text = item.Title, Style = (Style)Application.Current.Resources["FeedTitleTextStyle"]
         });
         content.Children.Add(new TextBlock
         {
-            Text = $"{item.Author.Name}：{item.Excerpt}… 阅读全文", TextWrapping = TextWrapping.Wrap,
-            MaxLines = 4, TextTrimming = TextTrimming.CharacterEllipsis, FontSize = 15, LineHeight = 24
+            Text = item.Excerpt, Style = (Style)Application.Current.Resources["FeedExcerptTextStyle"]
+        });
+        content.Children.Add(new TextBlock
+        {
+            Text = item.Author.Name, Style = (Style)Application.Current.Resources["FeedMetadataTextStyle"]
         });
         if (!string.IsNullOrWhiteSpace(item.ActionText))
-            content.Children.Add(new TextBlock { Text = item.ActionText, TextWrapping = TextWrapping.Wrap, FontSize = 12 });
+            content.Children.Add(new TextBlock
+            {
+                Text = item.ActionText, Style = (Style)Application.Current.Resources["FeedMetadataTextStyle"]
+            });
         var open = new Button
         {
             Content = content, HorizontalAlignment = HorizontalAlignment.Stretch,
@@ -284,20 +316,20 @@ public sealed partial class FeedPage : Page
         open.Click += async (_, _) => await SelectItemAsync(item);
         body.Children.Add(open);
         var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4 };
-        var up = new Button { Content = $"▲ 赞同 {item.VoteupCount}", Padding = new Thickness(8, 4, 8, 4), FontSize = 12 };
-        var down = new Button { Content = "▼", Padding = new Thickness(8, 4, 8, 4), FontSize = 12 };
+        var up = CreateActionButton(FluentSymbol.ThumbLike, $"赞同 {item.VoteupCount}", "赞同回答");
+        var down = CreateActionButton(FluentSymbol.ThumbDislike, "", "反对回答");
         up.Click += async (_, _) => await VoteFeedAsync(item, ZhihuVoteType.Up, up);
         down.Click += async (_, _) => await VoteFeedAsync(item, ZhihuVoteType.Down, up);
-        var comments = new Button { Content = $"评论 {item.CommentCount}", Padding = new Thickness(8, 4, 8, 4), FontSize = 12 };
+        var comments = CreateActionButton(FluentSymbol.Comment, item.CommentCount.ToString(), "查看评论");
         comments.Click += async (_, _) =>
         {
             if (_activeItem is null || Key(_activeItem) != key) await SelectItemAsync(item);
             await ShowCommentsAsync();
         };
-        var bookmark = new Button { Content = _bookmarks.Contains(item) ? "已收藏" : "收藏", Padding = new Thickness(8, 4, 8, 4), FontSize = 12 };
+        var bookmark = CreateActionButton(FluentSymbol.Bookmark, _bookmarks.Contains(item) ? "已收藏" : "收藏", "本地阅读收藏");
         bookmark.Click += (_, _) =>
         {
-            try { bookmark.Content = _bookmarks.Toggle(item) ? "已收藏" : "收藏"; }
+            try { SetActionLabel(bookmark, _bookmarks.Toggle(item) ? "已收藏" : "收藏"); }
             catch (Exception ex) { ShowError("本地收藏未保存", ex.Message); }
         };
         actions.Children.Add(up);
@@ -310,6 +342,22 @@ public sealed partial class FeedPage : Page
         _inlineHosts[key] = inline;
         body.Children.Add(inline);
         FeedCards.Children.Add(new Border { Style = (Style)Application.Current.Resources["FluentCardStyle"], Child = body });
+    }
+
+    private static Button CreateActionButton(FluentSymbol symbol, string label, string accessibleName)
+    {
+        var content = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
+        content.Children.Add(new FluentSymbolIcon { Symbol = symbol, FontSize = 16 });
+        content.Children.Add(new TextBlock { Text = label, VerticalAlignment = VerticalAlignment.Center });
+        var button = new Button { Content = content, Style = (Style)Application.Current.Resources["FeedActionButtonStyle"] };
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(button, accessibleName);
+        ToolTipService.SetToolTip(button, accessibleName);
+        return button;
+    }
+
+    private static void SetActionLabel(Button button, string label)
+    {
+        if (button.Content is StackPanel panel && panel.Children.LastOrDefault() is TextBlock text) text.Text = label;
     }
 
     private async Task SelectItemAsync(ZhihuFeedItem item, bool refresh = false)
@@ -415,7 +463,11 @@ public sealed partial class FeedPage : Page
             Text = $"{article.Author.Name} · {article.Author.Headline}", TextWrapping = TextWrapping.Wrap,
             Style = (Style)Application.Current.Resources["BodyStrongTextBlockStyle"]
         });
-        content.Children.Add(new TextBlock { Text = $"更新于 {article.UpdatedTime.ToLocalTime():yyyy-MM-dd} · {article.VoteupCount} 赞同", FontSize = 12 });
+        content.Children.Add(new TextBlock
+        {
+            Text = $"更新于 {article.UpdatedTime.ToLocalTime():yyyy-MM-dd} · {article.VoteupCount} 赞同",
+            Style = (Style)Application.Current.Resources["FeedMetadataTextStyle"]
+        });
         content.Children.Add(_renderer.Render(article.Document));
         if (_settings.Current.ReadLayoutMode == ReadLayoutMode.InlineExpand && !_focusMode &&
             _inlineHosts.TryGetValue(Key(_activeItem), out var inline))
@@ -434,14 +486,14 @@ public sealed partial class FeedPage : Page
     private CommandBar BuildInlineCommands()
     {
         var bar = new CommandBar { DefaultLabelPosition = CommandBarDefaultLabelPosition.Right };
-        var up = new AppBarButton { Icon = new SymbolIcon(Symbol.Like), Label = $"赞同 {ActiveArticle?.VoteupCount}" };
+        var up = new AppBarButton { Icon = new FluentSymbolIcon { Symbol = FluentSymbol.ThumbLike }, Label = $"赞同 {ActiveArticle?.VoteupCount}" };
         up.IsEnabled = ActiveArticle?.Kind == ZhihuContentKind.Answer;
         up.Click += async (_, _) => await VoteActiveAsync(ZhihuVoteType.Up);
-        var comments = new AppBarButton { Icon = new SymbolIcon(Symbol.Comment), Label = "评论" };
+        var comments = new AppBarButton { Icon = new FluentSymbolIcon { Symbol = FluentSymbol.Comment }, Label = "评论" };
         comments.Click += async (_, _) => await ShowCommentsAsync();
-        var save = new AppBarButton { Icon = new SymbolIcon(Symbol.Favorite), Label = "收藏" };
+        var save = new AppBarButton { Icon = new FluentSymbolIcon { Symbol = FluentSymbol.Bookmark }, Label = "收藏" };
         save.Click += (_, _) => BookmarkActive();
-        var down = new AppBarButton { Icon = new SymbolIcon(Symbol.Dislike), Label = "反对", IsEnabled = ActiveArticle?.Kind == ZhihuContentKind.Answer };
+        var down = new AppBarButton { Icon = new FluentSymbolIcon { Symbol = FluentSymbol.ThumbDislike }, Label = "反对", IsEnabled = ActiveArticle?.Kind == ZhihuContentKind.Answer };
         down.Click += async (_, _) => await VoteActiveAsync(ZhihuVoteType.Down);
         var refresh = new AppBarButton { Icon = new SymbolIcon(Symbol.Refresh), Label = "刷新" };
         refresh.Click += async (_, _) => { if (_activeItem is { } item) await SelectItemAsync(item, refresh: true); };
@@ -568,7 +620,7 @@ public sealed partial class FeedPage : Page
             if (!await _client.Content.VoteAnswerAsync(id, vote, _lifetime?.Token ?? default))
                 throw new InvalidOperationException("知乎未接受本次投票，请稍后重试。");
             _votes[id] = vote;
-            upButton.Content = $"▲ 赞同 {Math.Max(0, item.VoteupCount + (vote == ZhihuVoteType.Up ? 1 : 0) - (item.UserVote == ZhihuVoteType.Up ? 1 : 0))}";
+            SetActionLabel(upButton, $"赞同 {Math.Max(0, item.VoteupCount + (vote == ZhihuVoteType.Up ? 1 : 0) - (item.UserVote == ZhihuVoteType.Up ? 1 : 0))}");
             if (ActiveArticle is { } article && article.Id == id)
             {
                 ActiveArticle = article with
@@ -631,6 +683,8 @@ public sealed partial class FeedPage : Page
         try
         {
             var added = _bookmarks.Toggle(item);
+            FeedVerifyButton.Visibility = Visibility.Collapsed;
+            FeedRecoveryActions.Visibility = Visibility.Collapsed;
             FeedNotice.Severity = InfoBarSeverity.Informational;
             FeedNotice.Title = added ? "已加入本地阅读收藏" : "已移除本地阅读收藏";
             FeedNotice.Message = "本地阅读收藏可在收藏夹中查看；不会修改知乎云端收藏夹。";
@@ -666,8 +720,32 @@ public sealed partial class FeedPage : Page
     }
     private void Focus_Click(object sender, RoutedEventArgs args) => ToggleFocus();
     private void Collapse_Click(object sender, RoutedEventArgs args) => CloseReader();
+    private async void FeedVerify_Click(object sender, RoutedEventArgs args)
+    {
+        try
+        {
+            if (await Windows.System.Launcher.LaunchUriAsync(new Uri(_verificationUrl ?? "https://www.zhihu.com/signin"))) return;
+        }
+        catch (Exception) { }
+        FeedNotice.Message = "无法打开系统浏览器。请在浏览器访问知乎登录页完成安全验证，再返回重试。";
+        FeedNotice.IsOpen = true;
+    }
+
+    private void ShowRiskChallenge(string? redirectUrl)
+    {
+        _verificationUrl = redirectUrl;
+        FeedNotice.Severity = InfoBarSeverity.Warning;
+        FeedNotice.Title = "需要完成知乎安全验证 (40352)";
+        FeedNotice.Message = "当前网络触发了知乎的人机验证。请在系统浏览器完成安全验证，然后重试加载。";
+        FeedVerifyButton.Visibility = Visibility.Visible;
+        FeedRecoveryActions.Visibility = Visibility.Visible;
+        FeedNotice.IsOpen = true;
+    }
+
     private void ShowError(string title, string message)
     {
+        FeedVerifyButton.Visibility = Visibility.Collapsed;
+        FeedRecoveryActions.Visibility = Visibility.Collapsed;
         FeedNotice.Severity = InfoBarSeverity.Warning;
         FeedNotice.Title = title;
         FeedNotice.Message = message;

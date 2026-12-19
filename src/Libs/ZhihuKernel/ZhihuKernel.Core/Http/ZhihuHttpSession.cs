@@ -9,10 +9,11 @@ namespace ZhihuKernel.Core.Http;
 
 public sealed class ZhihuHttpSession : IDisposable
 {
-    public const string UserAgent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/145.0.0.0 Safari/537.36";
+    public const string UserAgent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
     private static readonly Uri WebRoot = new("https://www.zhihu.com/");
     private readonly HttpClient _client;
     private readonly ZhihuZse96Signer _signer;
+    private readonly SemaphoreSlim _anonymousCookieGate = new(1, 1);
     public CookieContainer Cookies { get; }
     public bool HasAuthToken => !string.IsNullOrWhiteSpace(GetCookie("z_c0"));
 
@@ -77,6 +78,15 @@ public sealed class ZhihuHttpSession : IDisposable
         ParseJson(await SendAsync(HttpMethod.Post, url, JsonSerializer.Serialize(payload),
             "application/json", headers, cancellationToken).ConfigureAwait(false));
 
+    public Task<string> PostStringAsync(string url, string body, string contentType,
+        CancellationToken cancellationToken = default, IReadOnlyDictionary<string, string>? headers = null) =>
+        SendAsync(HttpMethod.Post, url, body, contentType, headers, cancellationToken);
+
+    public async Task<JsonElement> PutJsonAsync(string url, object? payload, CancellationToken cancellationToken = default,
+        IReadOnlyDictionary<string, string>? headers = null) =>
+        ParseJson(await SendAsync(HttpMethod.Put, url, JsonSerializer.Serialize(payload),
+            "application/json", headers, cancellationToken).ConfigureAwait(false));
+
     public async Task<JsonElement> PostFormAsync(string url, IReadOnlyDictionary<string, string> fields,
         CancellationToken cancellationToken = default, IReadOnlyDictionary<string, string>? headers = null)
     {
@@ -88,6 +98,29 @@ public sealed class ZhihuHttpSession : IDisposable
 
     public async Task DeleteAsync(string url, CancellationToken cancellationToken = default) =>
         _ = await SendAsync(HttpMethod.Delete, url, null, null, null, cancellationToken).ConfigureAwait(false);
+
+    public async Task EnsureAnonymousCookiesAsync(CancellationToken cancellationToken = default)
+    {
+        if (GetCookie("d_c0").Length > 0)
+            return;
+        await _anonymousCookieGate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            if (GetCookie("d_c0").Length > 0)
+                return;
+            try
+            {
+                await GetStringAsync("/signin", cancellationToken).ConfigureAwait(false);
+            }
+            catch (ZhihuApiException ex) when (ex.Kind != ZhihuErrorKind.RiskControlChallenge) { }
+            try
+            {
+                await PostStringAsync("/udid", "{}", "application/json", cancellationToken).ConfigureAwait(false);
+            }
+            catch (ZhihuApiException ex) when (ex.Kind != ZhihuErrorKind.RiskControlChallenge) { }
+        }
+        finally { _anonymousCookieGate.Release(); }
+    }
 
     private async Task<string> SendAsync(HttpMethod method, string url, string? body, string? contentType,
         IReadOnlyDictionary<string, string>? headers, CancellationToken cancellationToken)
@@ -102,15 +135,20 @@ public sealed class ZhihuHttpSession : IDisposable
              uri.AbsolutePath.StartsWith("/api/v3/", StringComparison.Ordinal));
         try
         {
+            if (webApi && GetCookie("d_c0").Length == 0)
+                await EnsureAnonymousCookiesAsync(cancellationToken).ConfigureAwait(false);
             for (var attempt = 0; attempt < 2; attempt++)
             {
                 using var request = new HttpRequestMessage(method, uri);
                 request.Headers.TryAddWithoutValidation("User-Agent", UserAgent);
                 request.Headers.TryAddWithoutValidation("Accept", "application/json, text/plain, */*");
-                request.Headers.TryAddWithoutValidation("Accept-Language", "zh-CN");
-                request.Headers.TryAddWithoutValidation("sec-ch-ua", "\"Chromium\";v=\"145\", \"Google Chrome\";v=\"145\", \"Not_A Brand\";v=\"99\"");
-                request.Headers.TryAddWithoutValidation("sec-ch-ua-mobile", "?0");
-                request.Headers.TryAddWithoutValidation("sec-ch-ua-platform", "\"Windows\"");
+                request.Headers.TryAddWithoutValidation("Accept-Language", "zh-CN,zh;q=0.9,en;q=0.8");
+                if (uri.Host == "www.zhihu.com")
+                {
+                    request.Headers.TryAddWithoutValidation("sec-ch-ua", "\"Chromium\";v=\"131\", \"Google Chrome\";v=\"131\", \"Not_A Brand\";v=\"24\"");
+                    request.Headers.TryAddWithoutValidation("sec-ch-ua-mobile", "?0");
+                    request.Headers.TryAddWithoutValidation("sec-ch-ua-platform", "\"Windows\"");
+                }
                 request.Headers.Referrer = WebRoot;
                 var xsrf = GetCookie("_xsrf");
                 if (xsrf.Length > 0)
@@ -131,16 +169,25 @@ public sealed class ZhihuHttpSession : IDisposable
                 }
                 using var response = await _client.SendAsync(request, cancellationToken).ConfigureAwait(false);
                 var text = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
-                var (code, message, hasError) = ReadError(text);
+                var (code, message, hasError, redirect) = ReadError(text);
+                var challenged = uri.AbsolutePath.Contains("/account/unhuman", StringComparison.Ordinal) ||
+                    response.RequestMessage?.RequestUri?.AbsolutePath.Contains("/account/unhuman", StringComparison.Ordinal) == true ||
+                    response.Headers.Location?.ToString().Contains("/account/unhuman", StringComparison.Ordinal) == true ||
+                    redirect?.Contains("/account/unhuman", StringComparison.Ordinal) == true ||
+                    ((!response.IsSuccessStatusCode || hasError) && text.Contains("/account/unhuman", StringComparison.Ordinal));
+                if (challenged && redirect is null)
+                {
+                    redirect = response.Headers.Location?.ToString();
+                    if (redirect is null && response.RequestMessage?.RequestUri?.AbsolutePath.Contains("/account/unhuman", StringComparison.Ordinal) == true)
+                        redirect = response.RequestMessage.RequestUri.AbsoluteUri;
+                }
                 var safeRejection = code == 10003 ||
                     (method == HttpMethod.Get && message.Contains("请求参数异常", StringComparison.Ordinal));
-                if (attempt == 0 && webApi && response.StatusCode == HttpStatusCode.Forbidden && safeRejection)
+                if (attempt == 0 && webApi && response.StatusCode == HttpStatusCode.Forbidden &&
+                    safeRejection && !challenged && code != 40352)
                     continue;
-                var challenged = response.RequestMessage?.RequestUri?.AbsolutePath.Contains("/account/unhuman", StringComparison.Ordinal) == true ||
-                    response.Headers.Location?.ToString().Contains("/account/unhuman", StringComparison.Ordinal) == true ||
-                    ((!response.IsSuccessStatusCode || hasError) && text.Contains("/account/unhuman", StringComparison.Ordinal));
                 if (!response.IsSuccessStatusCode || hasError || challenged)
-                    throw MapError((int)response.StatusCode, code, message, challenged);
+                    throw MapError((int)response.StatusCode, code, message, challenged, redirect);
                 return text;
             }
             throw new InvalidOperationException("The signature retry was exhausted.");
@@ -168,26 +215,28 @@ public sealed class ZhihuHttpSession : IDisposable
         }
     }
 
-    private static (int? Code, string Message, bool HasError) ReadError(string text)
+    private static (int? Code, string Message, bool HasError, string? Redirect) ReadError(string text)
     {
         try
         {
             using var document = JsonDocument.Parse(text);
             var root = document.RootElement;
             if (root.ValueKind != JsonValueKind.Object)
-                return (null, "", false);
+                return (null, "", false, null);
             var hasError = root.TryGetProperty("error", out var error) && error.ValueKind is not (JsonValueKind.Null or JsonValueKind.False);
             var source = hasError && error.ValueKind == JsonValueKind.Object ? error : root;
             int? code = null;
             if (source.TryGetProperty("code", out var value) && int.TryParse(value.ToString(), out var number))
                 code = number;
             var message = source.TryGetProperty("message", out var msg) ? msg.ToString() : "";
-            return (code, message, hasError || code is 10003 or 40352 or 40362 or 401 or 404);
+            var redirect = source.TryGetProperty("redirect", out var target) && target.ValueKind == JsonValueKind.String
+                ? target.GetString() : null;
+            return (code, message, hasError || code is 10003 or 40352 or 40362 or 401 or 404, redirect);
         }
-        catch (JsonException) { return (null, "", false); }
+        catch (JsonException) { return (null, "", false, null); }
     }
 
-    private static ZhihuApiException MapError(int status, int? code, string message, bool challenged)
+    private static ZhihuApiException MapError(int status, int? code, string message, bool challenged, string? redirect)
     {
         var kind = challenged || code == 40352 ? ZhihuErrorKind.RiskControlChallenge
             : code == 40362 || status == 429 ? ZhihuErrorKind.RateOrAnomalyLimited
@@ -197,10 +246,14 @@ public sealed class ZhihuHttpSession : IDisposable
             : ZhihuErrorKind.Unknown;
         if (string.IsNullOrWhiteSpace(message))
             message = kind == ZhihuErrorKind.RiskControlChallenge
-                ? "知乎要求安全验证，请在浏览器完成验证后导入 Cookie。"
+                ? "知乎要求安全验证，请手动在浏览器完成验证后再试。"
                 : $"知乎请求失败（HTTP {status}）。";
-        return new ZhihuApiException(kind, message, status, code);
+        return new ZhihuApiException(kind, message, status, code, redirectUrl: redirect);
     }
 
-    public void Dispose() => _client.Dispose();
+    public void Dispose()
+    {
+        _client.Dispose();
+        _anonymousCookieGate.Dispose();
+    }
 }

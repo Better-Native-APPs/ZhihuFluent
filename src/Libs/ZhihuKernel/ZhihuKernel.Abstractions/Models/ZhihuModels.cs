@@ -147,4 +147,5 @@ public sealed record QrPollResult(
     QrScanStatus Status,
     string? Message = null,
     ZhihuSessionCookies? Cookies = null,
-    ZhihuUser? User = null);
+    ZhihuUser? User = null,
+    string? RedirectUrl = null);

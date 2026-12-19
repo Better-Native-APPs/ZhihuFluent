@@ -4,8 +4,9 @@
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     xmlns:toolkit="using:CommunityToolkit.WinUI.Controls"
     xmlns:icons="using:FluentIcons.WinUI">
-    <ScrollViewer Padding="28,20,28,32">
-        <StackPanel Spacing="8" MaxWidth="960" HorizontalAlignment="Stretch">
+    <ScrollViewer HorizontalScrollBarVisibility="Disabled" HorizontalContentAlignment="Stretch">
+        <Grid Padding="36,24,36,40">
+        <StackPanel Spacing="8" MaxWidth="820" HorizontalAlignment="Stretch">
             <TextBlock Text="设置" Style="{StaticResource TitleTextBlockStyle}" Margin="0,0,0,12" />
             <InfoBar x:Name="SettingsNotice" IsOpen="False" Severity="Error" />
             <TextBlock Text="首页与阅读" Style="{StaticResource SectionHeaderTextStyle}" />
@@ -41,10 +42,10 @@
                                    SpinButtonPlacementMode="Inline" Width="150" ValueChanged="NumberBox_Changed" />
                     </toolkit:SettingsCard>
                     <toolkit:SettingsCard Header="使用衬线字体" Description="正文使用宋体，界面保持系统字体">
-                        <ToggleSwitch x:Name="SerifSwitch" Toggled="SettingsControl_Changed" />
+                        <ToggleSwitch x:Name="SerifSwitch" MinWidth="0" OnContent="" OffContent="" Toggled="SettingsControl_Changed" />
                     </toolkit:SettingsCard>
                     <toolkit:SettingsCard Header="配图默认折叠省流" Description="点击配图卡片后才加载图片">
-                        <ToggleSwitch x:Name="CollapseImagesSwitch" Toggled="SettingsControl_Changed" />
+                        <ToggleSwitch x:Name="CollapseImagesSwitch" MinWidth="0" OnContent="" OffContent="" Toggled="SettingsControl_Changed" />
                     </toolkit:SettingsCard>
                 </toolkit:SettingsExpander.Items>
             </toolkit:SettingsExpander>
@@ -52,17 +53,17 @@
             <toolkit:SettingsCard x:Name="AccountCard" Header="尚未登录" Description="无需登录即可浏览热榜">
                 <toolkit:SettingsCard.HeaderIcon><icons:SymbolIcon Symbol="Person" /></toolkit:SettingsCard.HeaderIcon>
                 <StackPanel Orientation="Horizontal" Spacing="8">
-                    <Button x:Name="LoginButton" Content="扫码 / Cookie 登录" Click="Login_Click" />
+                    <Button x:Name="LoginButton" Content="账号 / 扫码登录" Click="Login_Click" />
                     <Button x:Name="SignOutButton" Content="退出登录" Visibility="Collapsed" Click="SignOut_Click" />
                 </StackPanel>
             </toolkit:SettingsCard>
             <TextBlock Text="通知与托盘" Style="{StaticResource SectionHeaderTextStyle}" />
             <toolkit:SettingsCard Header="关闭时最小化到托盘" Description="右键托盘图标可打开窗口、刷新通知或退出">
-                <ToggleSwitch x:Name="TraySwitch" Toggled="SettingsControl_Changed" />
+                <ToggleSwitch x:Name="TraySwitch" MinWidth="0" OnContent="" OffContent="" Toggled="SettingsControl_Changed" />
             </toolkit:SettingsCard>
             <toolkit:SettingsCard Header="Windows Toast 推送" Description="仅登录后轮询，已通知消息不会在重启后重复推送">
                 <toolkit:SettingsCard.HeaderIcon><icons:SymbolIcon Symbol="Alert" /></toolkit:SettingsCard.HeaderIcon>
-                <ToggleSwitch x:Name="ToastSwitch" Toggled="SettingsControl_Changed" />
+                <ToggleSwitch x:Name="ToastSwitch" MinWidth="0" OnContent="" OffContent="" Toggled="SettingsControl_Changed" />
             </toolkit:SettingsCard>
             <toolkit:SettingsCard Header="轮询间隔（分钟）" Description="默认 5 分钟，保守获取最近消息">
                 <NumberBox x:Name="PollIntervalBox" Minimum="2" Maximum="60" SpinButtonPlacementMode="Inline"
@@ -72,5 +73,6 @@
                 <Button Content="发送测试通知" Click="TestNotification_Click" />
             </toolkit:SettingsCard>
         </StackPanel>
+        </Grid>
     </ScrollViewer>
 </Page>

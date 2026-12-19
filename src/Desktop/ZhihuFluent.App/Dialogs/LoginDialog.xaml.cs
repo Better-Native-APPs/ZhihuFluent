@@ -1,8 +1,11 @@
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Input;
 using QRCoder;
+using Windows.System;
 using ZhihuFluent.App.Rendering;
+using ZhihuKernel.Abstractions;
 using ZhihuKernel.Abstractions.Models;
 using ZhihuKernel.Abstractions.Services;
 
@@ -11,9 +14,14 @@ namespace ZhihuFluent.App.Dialogs;
 public sealed partial class LoginDialog : ContentDialog
 {
     private readonly IZhihuAuthService _auth;
-    private CancellationTokenSource? _qrCancellation;
     private readonly CancellationTokenSource _lifetime = new();
+    private CancellationTokenSource? _qrCancellation;
+    private CancellationTokenSource? _accountCancellation;
+    private string? _verificationUrl;
     private bool _opened;
+    private bool _signingIn;
+    private bool _captchaLoading;
+    private bool _captchaRequired;
 
     public LoginDialog()
     {
@@ -24,7 +32,7 @@ public sealed partial class LoginDialog : ContentDialog
     private async void Dialog_Opened(ContentDialog sender, ContentDialogOpenedEventArgs args)
     {
         _opened = true;
-        await StartQrAsync();
+        await StartAccountAsync();
     }
 
     private void Dialog_Closed(ContentDialog sender, ContentDialogClosedEventArgs args)
@@ -32,25 +40,173 @@ public sealed partial class LoginDialog : ContentDialog
         _opened = false;
         _lifetime.Cancel();
         _qrCancellation?.Cancel();
+        _accountCancellation?.Cancel();
         _qrCancellation?.Dispose();
+        _accountCancellation?.Dispose();
         _lifetime.Dispose();
-        CookieText.Text = "";
+        PasswordText.Password = "";
+        CaptchaText.Text = "";
     }
 
     private async void LoginMode_SelectionChanged(object sender, SelectionChangedEventArgs args)
     {
         if (!_opened) return;
-        var qr = LoginMode.SelectedIndex == 0;
+        var qr = LoginMode.SelectedIndex == 1;
+        AccountPanel.Visibility = qr ? Visibility.Collapsed : Visibility.Visible;
         QrPanel.Visibility = qr ? Visibility.Visible : Visibility.Collapsed;
-        CookiePanel.Visibility = qr ? Visibility.Collapsed : Visibility.Visible;
-        if (qr) await StartQrAsync();
-        else _qrCancellation?.Cancel();
+        LoginNotice.IsOpen = false;
+        if (qr)
+        {
+            _accountCancellation?.Cancel();
+            await StartQrAsync();
+        }
+        else
+        {
+            _qrCancellation?.Cancel();
+            await StartAccountAsync();
+        }
+    }
+
+    private async Task StartAccountAsync()
+    {
+        if (!_opened) return;
+        _accountCancellation?.Cancel();
+        _accountCancellation?.Dispose();
+        _accountCancellation = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token);
+        _captchaLoading = false;
+        _captchaRequired = false;
+        CaptchaPanel.Visibility = Visibility.Collapsed;
+        CaptchaImage.Source = null;
+        CaptchaText.Text = "";
+        await RefreshCaptchaAsync();
+    }
+
+    private async Task RefreshCaptchaAsync(bool required = false)
+    {
+        if (!_opened || LoginMode.SelectedIndex != 0 || _accountCancellation is null || _captchaLoading) return;
+        var token = _accountCancellation.Token;
+        _captchaRequired |= required;
+        _captchaLoading = true;
+        PasswordLoginButton.IsEnabled = false;
+        RefreshCaptchaButton.IsEnabled = false;
+        try
+        {
+            var bytes = await _auth.GetSignInCaptchaImageAsync(token);
+            token.ThrowIfCancellationRequested();
+            var bitmap = bytes is { Length: > 0 } ? await BitmapImageFactory.FromBytesAsync(bytes) : null;
+            token.ThrowIfCancellationRequested();
+            CaptchaImage.Source = bitmap;
+            CaptchaText.Text = "";
+            CaptchaPanel.Visibility = bytes is { Length: > 0 } || _captchaRequired ? Visibility.Visible : Visibility.Collapsed;
+            if (_captchaRequired && bytes is not { Length: > 0 })
+                ShowError("需要图形验证码", "请刷新验证码，完成后再次登录。");
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested) { }
+        catch (ZhihuApiException ex) when (IsRiskChallenge(ex))
+        {
+            if (!token.IsCancellationRequested) ShowRiskChallenge(ex.RedirectUrl);
+        }
+        catch (Exception ex)
+        {
+            if (!token.IsCancellationRequested)
+            {
+                CaptchaPanel.Visibility = Visibility.Visible;
+                ShowError("验证码暂不可用", ex.Message);
+            }
+        }
+        finally
+        {
+            if (!token.IsCancellationRequested)
+            {
+                _captchaLoading = false;
+                PasswordLoginButton.IsEnabled = !_signingIn;
+                RefreshCaptchaButton.IsEnabled = !_signingIn;
+            }
+        }
+    }
+
+    private async void RefreshCaptcha_Click(object sender, RoutedEventArgs args) => await RefreshCaptchaAsync();
+    private async void PasswordLogin_Click(object sender, RoutedEventArgs args) => await SignInAsync();
+
+    private async void PasswordText_KeyDown(object sender, KeyRoutedEventArgs args)
+    {
+        if (args.Key != VirtualKey.Enter) return;
+        args.Handled = true;
+        await SignInAsync();
+    }
+
+    private async Task SignInAsync()
+    {
+        if (!_opened || _signingIn || _captchaLoading || LoginMode.SelectedIndex != 0 || _accountCancellation is null) return;
+        if (string.IsNullOrWhiteSpace(UsernameText.Text) || string.IsNullOrEmpty(PasswordText.Password))
+        {
+            ShowError("请填写登录信息", "请输入手机号或邮箱，以及知乎密码。");
+            return;
+        }
+        if (CaptchaPanel.Visibility == Visibility.Visible && string.IsNullOrWhiteSpace(CaptchaText.Text))
+        {
+            ShowError("请填写图形验证码", "输入图片中的验证码后再登录。");
+            CaptchaText.Focus(FocusState.Programmatic);
+            return;
+        }
+        var token = _accountCancellation.Token;
+        var captchaRequired = false;
+        _signingIn = true;
+        LoginNotice.IsOpen = false;
+        LoginMode.IsEnabled = false;
+        PasswordLoginButton.IsEnabled = false;
+        RefreshCaptchaButton.IsEnabled = false;
+        PasswordBusy.Visibility = Visibility.Visible;
+        PasswordBusy.IsActive = true;
+        try
+        {
+            await _auth.SignInWithPasswordAsync(UsernameText.Text.Trim(), PasswordText.Password,
+                CaptchaPanel.Visibility == Visibility.Visible ? CaptchaText.Text.Trim() : null, token);
+            token.ThrowIfCancellationRequested();
+            if (_opened) Hide();
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested) { }
+        catch (ZhihuApiException ex) when (IsRiskChallenge(ex))
+        {
+            if (!token.IsCancellationRequested) ShowRiskChallenge(ex.RedirectUrl);
+        }
+        catch (ZhihuApiException ex)
+        {
+            if (!token.IsCancellationRequested)
+            {
+                captchaRequired = ex.Message.Contains("captcha", StringComparison.OrdinalIgnoreCase) || ex.Message.Contains("验证码");
+                ShowError(captchaRequired ? "请完成图形验证码" : "登录失败", ex.Message);
+            }
+        }
+        catch (Exception ex)
+        {
+            if (!token.IsCancellationRequested) ShowError("登录失败", ex.Message);
+        }
+        finally
+        {
+            _signingIn = false;
+            if (_opened)
+            {
+                LoginMode.IsEnabled = true;
+                PasswordLoginButton.IsEnabled = true;
+                RefreshCaptchaButton.IsEnabled = true;
+                PasswordBusy.IsActive = false;
+                PasswordBusy.Visibility = Visibility.Collapsed;
+            }
+        }
+        if (captchaRequired && _opened)
+        {
+            CaptchaPanel.Visibility = Visibility.Visible;
+            await RefreshCaptchaAsync(required: true);
+            if (_opened) CaptchaText.Focus(FocusState.Programmatic);
+        }
     }
 
     private async void RefreshQr_Click(object sender, RoutedEventArgs args) => await StartQrAsync();
 
     private async Task StartQrAsync()
     {
+        if (!_opened || LoginMode.SelectedIndex != 1) return;
         _qrCancellation?.Cancel();
         _qrCancellation?.Dispose();
         _qrCancellation = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token);
@@ -62,6 +218,7 @@ public sealed partial class LoginDialog : ContentDialog
         try
         {
             var session = await _auth.CreateQrLoginAsync(token);
+            token.ThrowIfCancellationRequested();
             using var generator = new QRCodeGenerator();
             using var data = generator.CreateQrCode(session.LoginLink, QRCodeGenerator.ECCLevel.Q);
             using var qrCode = new PngByteQRCode(data);
@@ -91,18 +248,26 @@ public sealed partial class LoginDialog : ContentDialog
                         QrStatus.Text = "二维码已过期，请刷新";
                         return;
                     case QrScanStatus.RiskBlocked:
-                        QrStatus.Text = "扫码登录暂不可用";
-                        ShowError("知乎风控 (40352)", "请切换到「Cookie 导入」，从已登录的知乎浏览器会话复制 Cookie 后验证。");
+                        QrStatus.Text = "请先完成知乎安全验证，再刷新二维码";
+                        ShowRiskChallenge(result.RedirectUrl);
                         return;
                 }
             }
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested) { }
+        catch (ZhihuApiException ex) when (IsRiskChallenge(ex))
+        {
+            if (!token.IsCancellationRequested)
+            {
+                QrStatus.Text = "请先完成知乎安全验证，再刷新二维码";
+                ShowRiskChallenge(ex.RedirectUrl);
+            }
+        }
         catch (Exception ex)
         {
             if (!token.IsCancellationRequested)
             {
-                QrStatus.Text = "二维码获取失败，可刷新或使用 Cookie 导入";
+                QrStatus.Text = "二维码获取失败，请刷新重试";
                 ShowError("扫码登录", ex.Message);
             }
         }
@@ -112,28 +277,42 @@ public sealed partial class LoginDialog : ContentDialog
         }
     }
 
-    private async void CookieLogin_Click(object sender, RoutedEventArgs args)
+    private async void Verify_Click(object sender, RoutedEventArgs args)
     {
-        if (string.IsNullOrWhiteSpace(CookieText.Text))
-        {
-            ShowError("请粘贴 Cookie", "Cookie 请求头需要包含 z_c0。");
-            return;
-        }
-        CookieLoginButton.IsEnabled = false;
         try
         {
-            await _auth.SignInWithCookieStringAsync(CookieText.Text.Trim(), _lifetime.Token);
-            if (_opened) Hide();
+            if (!await Launcher.LaunchUriAsync(new Uri(_verificationUrl ?? "https://www.zhihu.com/signin")))
+                ShowVerificationLaunchError();
         }
-        catch (OperationCanceledException) when (!_opened) { }
-        catch (Exception ex) { if (_opened) ShowError("验证失败", ex.Message); }
-        finally { if (_opened) CookieLoginButton.IsEnabled = true; }
+        catch (Exception)
+        {
+            ShowVerificationLaunchError();
+        }
+    }
+
+    private void ShowVerificationLaunchError()
+    {
+        LoginNotice.Message = "无法打开系统浏览器。请在浏览器访问知乎登录页完成安全验证，再返回重试。";
+        LoginNotice.IsOpen = true;
+    }
+
+    private void ShowRiskChallenge(string? redirectUrl)
+    {
+        _verificationUrl = redirectUrl;
+        LoginNotice.Title = "需要完成知乎安全验证 (40352)";
+        LoginNotice.Message = "当前网络触发了知乎的人机验证。请在系统浏览器完成安全验证，再返回重试登录。";
+        VerifyButton.Visibility = Visibility.Visible;
+        LoginNotice.IsOpen = true;
     }
 
     private void ShowError(string title, string message)
     {
+        VerifyButton.Visibility = Visibility.Collapsed;
         LoginNotice.Title = title;
         LoginNotice.Message = message;
         LoginNotice.IsOpen = true;
     }
+
+    private static bool IsRiskChallenge(ZhihuApiException exception) =>
+        exception.Kind == ZhihuErrorKind.RiskControlChallenge || exception.ZhihuErrorCode == 40352;
 }
