@@ -75,6 +75,16 @@ public sealed record ZhihuHotItem(
     int AnswerCount,
     string? CardLabel = null);
 
+public sealed record ZhihuQuestionDetail(
+    string Id,
+    string Title,
+    string DetailHtml,
+    ZhihuDocument DetailDocument,
+    int AnswerCount,
+    int FollowerCount,
+    int VisitCount,
+    IReadOnlyList<string> Topics);
+
 public sealed record ZhihuAnswerDetail(
     string Id,
     string QuestionId,

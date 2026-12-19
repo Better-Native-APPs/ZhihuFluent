@@ -10,6 +10,7 @@ using Windows.Graphics;
 using Windows.System;
 using WinUIEx;
 using ZhihuFluent.App.Pages;
+using ZhihuFluent.App.Rendering;
 using ZhihuFluent.App.Services;
 using ZhihuKernel.Abstractions.Models;
 using ZhihuKernel.Abstractions.Services;
@@ -26,7 +27,9 @@ public sealed partial class MainWindow : Window
     private static readonly string[] SearchSuggestions = ["Windows 11", "人工智能", "阅读", "科技", "生活方式"];
     private XamlRoot? _titleBarRoot;
     private RectInt32[] _titleBarRegions = [];
+    private CancellationTokenSource? _avatarCancellation;
     private bool _ready;
+    private bool _closed;
 
     public MainWindow()
     {
@@ -37,7 +40,7 @@ public sealed partial class MainWindow : Window
         SystemBackdrop = new MicaBackdrop();
         ExtendsContentIntoTitleBar = true;
         SetTitleBar(AppTitleBar);
-        AppWindow.Resize(new SizeInt32(1380, 900));
+        this.CenterOnScreen(1440, 920);
         var iconPath = Path.Combine(AppContext.BaseDirectory, "Assets", "app.ico");
         if (File.Exists(iconPath)) AppWindow.SetIcon(iconPath);
         AppWindow.Closing += OnClosing;
@@ -51,12 +54,11 @@ public sealed partial class MainWindow : Window
         ApplyTheme();
         UpdateSearchSuggestions("");
         AccountButtonText.Text = _auth.CurrentUser?.Name ?? "我的账号";
-        AccountNavItem.Content = _auth.CurrentUser?.Name ?? "我的账号";
         _ready = true;
         NavView.SelectedItem = NavView.MenuItems[0];
     }
 
-    private void OnRootLoaded(object sender, RoutedEventArgs args)
+    private async void OnRootLoaded(object sender, RoutedEventArgs args)
     {
         _titleBarRoot = AppRoot.XamlRoot;
         if (_titleBarRoot is not null) _titleBarRoot.Changed += OnTitleBarRootChanged;
@@ -64,6 +66,7 @@ public sealed partial class MainWindow : Window
         try { if (!_tray.IsAvailable) _tray.Initialize(this, _notifications); }
         catch (Exception ex) { ShowNotice("托盘初始化失败", ex.Message); }
         if (_settings.LoadError is { } error) ShowNotice("设置", error);
+        await UpdateAccountAsync(_auth.CurrentUser);
     }
 
     private void OnClosing(AppWindow sender, AppWindowClosingEventArgs args)
@@ -77,6 +80,10 @@ public sealed partial class MainWindow : Window
 
     private void OnClosed(object sender, WindowEventArgs args)
     {
+        _closed = true;
+        _avatarCancellation?.Cancel();
+        _avatarCancellation?.Dispose();
+        _avatarCancellation = null;
         _settings.Changed -= OnSettingsChanged;
         _auth.AuthStateChanged -= OnAuthStateChanged;
         _notifications.Updated -= OnNotificationsUpdated;
@@ -105,13 +112,34 @@ public sealed partial class MainWindow : Window
         });
     }
 
-    private void AccountButton_Click(object sender, RoutedEventArgs args) => SelectSettings();
+    private void AccountButton_Click(object sender, RoutedEventArgs args) => OpenProfile();
 
-    private void OnAuthStateChanged(object? sender, ZhihuUser? user) => DispatcherQueue.TryEnqueue(() =>
+    private void OnAuthStateChanged(object? sender, ZhihuUser? user) =>
+        DispatcherQueue.TryEnqueue(async () => await UpdateAccountAsync(user));
+
+    private async Task UpdateAccountAsync(ZhihuUser? user)
     {
+        if (_closed) return;
+        _avatarCancellation?.Cancel();
+        _avatarCancellation?.Dispose();
+        _avatarCancellation = new CancellationTokenSource();
+        var token = _avatarCancellation.Token;
         AccountButtonText.Text = user?.Name ?? "我的账号";
-        AccountNavItem.Content = user?.Name ?? "我的账号";
-    });
+        AccountAvatar.DisplayName = user?.Name ?? "知乎用户";
+        AccountAvatar.ProfilePicture = null;
+        if (user is null) return;
+        try
+        {
+            var avatar = await ZhihuImageLoader.LoadAsync(user.AvatarUrl, 64, token);
+            token.ThrowIfCancellationRequested();
+            AccountAvatar.ProfilePicture = avatar;
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested) { }
+        catch (Exception ex)
+        {
+            if (!token.IsCancellationRequested) ShowNotice("头像加载失败", ex.Message);
+        }
+    }
 
     private void OnNotificationsUpdated(object? sender, EventArgs args)
     {
@@ -128,14 +156,21 @@ public sealed partial class MainWindow : Window
         _ => ElementTheme.Default
     };
 
-    private void SelectSettings() => NavView.SelectedItem =
+    public void OpenProfile()
+    {
+        NavView.SelectedItem = null;
+        ContentFrame.Navigate(typeof(ProfilePage));
+        SetReaderBack(true);
+    }
+
+    public void OpenSettings() => NavView.SelectedItem =
         NavView.FooterMenuItems.OfType<NavigationViewItem>().First(item => (string?)item.Tag == "settings");
 
     private void NavView_SelectionChanged(NavigationView sender, NavigationViewSelectionChangedEventArgs args)
     {
         if (!_ready || args.SelectedItemContainer?.Tag is not string tag) return;
         SetReaderBack(false);
-        if (tag is "account" or "settings") ContentFrame.Navigate(typeof(SettingsPage));
+        if (tag == "settings") ContentFrame.Navigate(typeof(SettingsPage));
         else if (tag == "notifications") ContentFrame.Navigate(typeof(NotificationsPage));
         else ContentFrame.Navigate(typeof(FeedPage), new FeedNavigationRequest(tag));
     }
@@ -176,7 +211,7 @@ public sealed partial class MainWindow : Window
 
     public void SetReaderBack(bool active)
     {
-        var visibility = active || ContentFrame.Content is FeedPage { IsSearchMode: true }
+        var visibility = active || ContentFrame.Content is ProfilePage or FeedPage { IsSearchMode: true }
             ? Visibility.Visible : Visibility.Collapsed;
         if (TitleBackButton.Visibility == visibility) return;
         TitleBackButton.Visibility = visibility;
@@ -190,6 +225,11 @@ public sealed partial class MainWindow : Window
 
     private void GoBackToFeed()
     {
+        if (ContentFrame.Content is ProfilePage)
+        {
+            NavView.SelectedItem = NavView.MenuItems[0];
+            return;
+        }
         if (ContentFrame.Content is not FeedPage feed) return;
         if (feed.HasActiveArticle) feed.CloseReader();
         else if (feed.IsSearchMode)
@@ -203,7 +243,8 @@ public sealed partial class MainWindow : Window
     private void AppRoot_KeyDown(object sender, KeyRoutedEventArgs args)
     {
         if (args.Key == VirtualKey.Escape &&
-            ContentFrame.Content is FeedPage feed && (feed.HasActiveArticle || feed.IsSearchMode))
+            (ContentFrame.Content is ProfilePage ||
+             ContentFrame.Content is FeedPage feed && (feed.HasActiveArticle || feed.IsSearchMode)))
         {
             GoBackToFeed();
             args.Handled = true;

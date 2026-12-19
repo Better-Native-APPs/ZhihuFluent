@@ -24,7 +24,13 @@ internal static class ZhihuJson
     }
     internal static string First(params string[] values) => values.FirstOrDefault(v => !string.IsNullOrWhiteSpace(v)) ?? "";
     internal static string? Optional(string value) => value.Length == 0 ? null : value;
-    internal static string ImageUrl(string value) => value.StartsWith("//", StringComparison.Ordinal) ? "https:" + value : value;
+    internal static string ImageUrl(string value)
+    {
+        if (string.IsNullOrWhiteSpace(value)) return "";
+        if (value.StartsWith("//", StringComparison.Ordinal)) return "https:" + value;
+        if (value.StartsWith("http://", StringComparison.OrdinalIgnoreCase)) return "https://" + value[7..];
+        return value;
+    }
     internal static ZhihuContentKind Kind(string value) => value switch
     {
         "article" => ZhihuContentKind.Article,
@@ -49,7 +55,10 @@ internal static class ZhihuJson
         Func<JsonElement, bool>? filter = null)
     {
         var paging = root.Get("paging");
-        var next = Optional(paging.Text("next"));
+        var rawNext = paging.Text("next");
+        if (rawNext.StartsWith("http://", StringComparison.OrdinalIgnoreCase))
+            rawNext = "https://" + rawNext[7..];
+        var next = Optional(rawNext);
         int? total = int.TryParse(First(paging.Text("totals"), root.Text("totals")), out var count) ? count : null;
         return new(root.Data().Where(e => filter?.Invoke(e) ?? true).Select(map).ToArray(), paging.Get("is_end").ValueKind == JsonValueKind.Undefined
             ? next is null : paging.Flag("is_end"), next, total);
@@ -67,6 +76,21 @@ internal static class ZhihuJson
         return content.ValueKind == JsonValueKind.Object ? content : value;
     }
 
+    internal static bool IsReadableFeedEntry(JsonElement entry)
+    {
+        var entryType = entry.Text("type");
+        if (entryType is "feed_advert" or "ad" or "zvideo" or "live" or "commercial")
+            return false;
+        var target = Target(entry);
+        var targetType = target.Text("type");
+        if (targetType is "ad" or "feed_advert" or "zvideo" or "live" or "drama")
+            return false;
+        var question = target.Get("question");
+        var title = First(entry.Get("highlight").Text("title"), target.Text("title"), question.Text("title"), question.Text("name"),
+            targetType == "question" ? target.Text("name") : "");
+        return !string.IsNullOrWhiteSpace(title);
+    }
+
     internal static ZhihuFeedItem Feed(JsonElement entry, IZhihuDocumentParser parser)
     {
         var target = Target(entry);
@@ -78,13 +102,35 @@ internal static class ZhihuJson
             kind == ZhihuContentKind.Question ? target.Text("name") : "");
         var title = parser.ExtractPlainText(rawTitle, 240);
         var excerpt = parser.ExtractPlainText(First(highlight.Text("description"), target.Text("excerpt"), target.Text("excerpt_new"), html));
+        var thumbInfoUrl = target.Get("thumbnail_info").Get("thumbnails").Elements().FirstOrDefault().Text("url");
+        var entryThumbUrl = entry.Get("thumbnail_info").Get("thumbnails").Elements().FirstOrDefault().Text("url");
+        var thumb = Optional(ImageUrl(First(
+            target.Get("thumbnail").Text("url"),
+            target.Get("thumbnail").ValueKind == JsonValueKind.String ? target.Text("thumbnail") : "",
+            thumbInfoUrl,
+            target.Text("image_url"),
+            entryThumbUrl,
+            entry.Text("thumbnail"))));
         return new(First(entry.Text("id"), target.Text("id")), kind, title, excerpt, html,
             kind == ZhihuContentKind.Question ? target.Text("id") : question.Text("id"), target.Text("id"),
             User(target.Get("author")), target.Number("voteup_count"), target.Number("comment_count"), target.Number("thanks_count"),
             target.Time("created_time"), target.Time("updated_time"),
-            Optional(ImageUrl(First(target.Get("thumbnail").Text("url"),
-                target.Get("thumbnail").ValueKind == JsonValueKind.String ? target.Text("thumbnail") : "", target.Text("image_url")))),
+            thumb,
             Optional(First(entry.Text("action_text"), entry.Get("action").Text("text"))), Topics(target), Vote(target));
+    }
+
+    internal static ZhihuQuestionDetail Question(JsonElement value, IZhihuDocumentParser parser)
+    {
+        var detail = value.Text("detail");
+        return new(
+            value.Text("id"),
+            First(value.Text("title"), value.Text("name")),
+            detail,
+            parser.Parse(detail),
+            value.Number("answer_count"),
+            value.Number("follower_count"),
+            value.Number("visit_count"),
+            Topics(value));
     }
 
     internal static ZhihuAnswerDetail Answer(JsonElement value, IZhihuDocumentParser parser)

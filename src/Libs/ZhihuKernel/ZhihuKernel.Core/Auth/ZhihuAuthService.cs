@@ -68,6 +68,18 @@ public sealed class ZhihuAuthService : IZhihuAuthService, IDisposable
         }
     }
 
+    public async Task<ZhihuUser> GetCurrentUserAsync(CancellationToken cancellationToken = default)
+    {
+        var result = await _session.GetJsonAsync(
+            "/api/v4/me?include=follower_count,following_count,answer_count,articles_count,voteup_count,headline,avatar_url,avatar_url_template",
+            cancellationToken).ConfigureAwait(false);
+        var user = ZhihuJson.User(result);
+        if (string.IsNullOrWhiteSpace(user.Id))
+            throw new ZhihuApiException(ZhihuErrorKind.Unauthorized, "知乎登录会话无效，请重新登录。");
+        SetCurrentUser(user);
+        return user;
+    }
+
     public async Task<bool> RefreshSessionAsync(CancellationToken cancellationToken = default)
     {
         if (!_session.HasAuthToken)

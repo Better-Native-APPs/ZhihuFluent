@@ -13,12 +13,30 @@
             <ResourceDictionary.ThemeDictionaries>
                 <ResourceDictionary x:Key="Light">
                     <SolidColorBrush x:Key="QuietReadingSurfaceBrush" Color="#FFFFFF" />
+                    <SolidColorBrush x:Key="ZhihuVotePillBrush" Color="#EBF3FF" />
+                    <SolidColorBrush x:Key="ZhihuVotePillHoverBrush" Color="#DCEBFF" />
+                    <SolidColorBrush x:Key="ZhihuVotePillActiveBrush" Color="#1772F6" />
+                    <SolidColorBrush x:Key="ZhihuVotePillForegroundBrush" Color="#1772F6" />
+                    <SolidColorBrush x:Key="ZhihuCardHoverBrush" Color="#F9FAFC" />
+                    <SolidColorBrush x:Key="ZhihuElevatedSurfaceBrush" Color="#FFFFFF" />
                 </ResourceDictionary>
                 <ResourceDictionary x:Key="Dark">
                     <SolidColorBrush x:Key="QuietReadingSurfaceBrush" Color="#202020" />
+                    <SolidColorBrush x:Key="ZhihuVotePillBrush" Color="#1D3557" />
+                    <SolidColorBrush x:Key="ZhihuVotePillHoverBrush" Color="#254570" />
+                    <SolidColorBrush x:Key="ZhihuVotePillActiveBrush" Color="#1772F6" />
+                    <SolidColorBrush x:Key="ZhihuVotePillForegroundBrush" Color="#75B8FF" />
+                    <SolidColorBrush x:Key="ZhihuCardHoverBrush" Color="#2D2D2D" />
+                    <SolidColorBrush x:Key="ZhihuElevatedSurfaceBrush" Color="#252525" />
                 </ResourceDictionary>
                 <ResourceDictionary x:Key="HighContrast">
                     <SolidColorBrush x:Key="QuietReadingSurfaceBrush" Color="{ThemeResource SystemColorWindowColor}" />
+                    <SolidColorBrush x:Key="ZhihuVotePillBrush" Color="{ThemeResource SystemColorButtonFaceColor}" />
+                    <SolidColorBrush x:Key="ZhihuVotePillHoverBrush" Color="{ThemeResource SystemColorHighlightColor}" />
+                    <SolidColorBrush x:Key="ZhihuVotePillActiveBrush" Color="{ThemeResource SystemColorHighlightColor}" />
+                    <SolidColorBrush x:Key="ZhihuVotePillForegroundBrush" Color="{ThemeResource SystemColorButtonTextColor}" />
+                    <SolidColorBrush x:Key="ZhihuCardHoverBrush" Color="{ThemeResource SystemColorWindowColor}" />
+                    <SolidColorBrush x:Key="ZhihuElevatedSurfaceBrush" Color="{ThemeResource SystemColorWindowColor}" />
                 </ResourceDictionary>
             </ResourceDictionary.ThemeDictionaries>
             <Style x:Key="RootChromeBackButtonStyle" TargetType="Button">
@@ -135,6 +153,24 @@
                 <Setter Property="CornerRadius" Value="6" />
                 <Setter Property="Foreground" Value="{ThemeResource TextFillColorSecondaryBrush}" />
             </Style>
+            <Style x:Key="ZhihuVoteButtonStyle" TargetType="Button">
+                <Setter Property="Background" Value="{ThemeResource ZhihuVotePillBrush}" />
+                <Setter Property="Foreground" Value="{ThemeResource ZhihuVotePillForegroundBrush}" />
+                <Setter Property="BorderThickness" Value="0" />
+                <Setter Property="CornerRadius" Value="4" />
+                <Setter Property="Padding" Value="10,5" />
+                <Setter Property="FontSize" Value="13" />
+                <Setter Property="FontWeight" Value="SemiBold" />
+            </Style>
+            <Style x:Key="ZhihuVoteActiveButtonStyle" TargetType="Button">
+                <Setter Property="Background" Value="{ThemeResource ZhihuVotePillActiveBrush}" />
+                <Setter Property="Foreground" Value="White" />
+                <Setter Property="BorderThickness" Value="0" />
+                <Setter Property="CornerRadius" Value="4" />
+                <Setter Property="Padding" Value="10,5" />
+                <Setter Property="FontSize" Value="13" />
+                <Setter Property="FontWeight" Value="SemiBold" />
+            </Style>
             <Style x:Key="FeedTagStyle" TargetType="Border">
                 <Setter Property="Background" Value="{ThemeResource SubtleFillColorSecondaryBrush}" />
                 <Setter Property="CornerRadius" Value="4" />
@@ -143,15 +179,16 @@
             </Style>
             <Style x:Key="FeedTitleTextStyle" TargetType="TextBlock">
                 <Setter Property="Foreground" Value="{ThemeResource TextFillColorPrimaryBrush}" />
-                <Setter Property="FontSize" Value="20" />
+                <Setter Property="FontSize" Value="18" />
+                <Setter Property="LineHeight" Value="26" />
                 <Setter Property="FontWeight" Value="SemiBold" />
                 <Setter Property="TextWrapping" Value="Wrap" />
             </Style>
             <Style x:Key="FeedExcerptTextStyle" TargetType="TextBlock">
                 <Setter Property="Foreground" Value="{ThemeResource TextFillColorSecondaryBrush}" />
-                <Setter Property="FontSize" Value="15" />
-                <Setter Property="LineHeight" Value="24" />
-                <Setter Property="MaxLines" Value="4" />
+                <Setter Property="FontSize" Value="14" />
+                <Setter Property="LineHeight" Value="23" />
+                <Setter Property="MaxLines" Value="3" />
                 <Setter Property="TextTrimming" Value="CharacterEllipsis" />
                 <Setter Property="TextWrapping" Value="Wrap" />
             </Style>
@@ -165,7 +202,7 @@
                 <Setter Property="BorderBrush" Value="{ThemeResource CardStrokeColorDefaultBrush}" />
                 <Setter Property="BorderThickness" Value="1" />
                 <Setter Property="CornerRadius" Value="8" />
-                <Setter Property="Padding" Value="20" />
+                <Setter Property="Padding" Value="20,16" />
             </Style>
             <Style x:Key="SectionHeaderTextStyle" TargetType="TextBlock" BasedOn="{StaticResource BodyStrongTextBlockStyle}">
                 <Setter Property="Margin" Value="0,16,0,4" />

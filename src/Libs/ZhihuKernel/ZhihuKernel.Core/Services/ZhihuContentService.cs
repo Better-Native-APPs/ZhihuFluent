@@ -7,7 +7,12 @@ namespace ZhihuKernel.Core.Services;
 
 public sealed class ZhihuContentService(ZhihuHttpSession session, IZhihuDocumentParser parser) : IZhihuContentService
 {
-    private const string AnswerInclude = "content,voteup_count,comment_count,created_time,updated_time,author,question";
+    private const string AnswerInclude = "content,voteup_count,comment_count,created_time,updated_time,author,question,relationship.voting,question.answer_count,question.follower_count";
+
+    public async Task<ZhihuQuestionDetail> GetQuestionAsync(string questionId, CancellationToken cancellationToken = default) =>
+        ZhihuJson.Question(await session.GetJsonAsync(
+            $"/api/v4/questions/{Uri.EscapeDataString(questionId)}?include=detail,answer_count,follower_count,visit_count,topics",
+            cancellationToken).ConfigureAwait(false), parser);
 
     public async Task<ZhihuAnswerDetail> GetAnswerAsync(string answerId, CancellationToken cancellationToken = default) =>
         ZhihuJson.Answer(await session.GetJsonAsync($"/api/v4/answers/{Uri.EscapeDataString(answerId)}?include={AnswerInclude}",
@@ -31,6 +36,16 @@ public sealed class ZhihuContentService(ZhihuHttpSession session, IZhihuDocument
                 cancellationToken).ConfigureAwait(false), parser);
         }
     }
+
+    public async Task<ZhihuPagedResult<ZhihuFeedItem>> GetMemberAnswersAsync(string urlToken, int offset = 0, int limit = 15, CancellationToken cancellationToken = default) =>
+        ZhihuJson.Page(await session.GetJsonAsync(
+            $"/api/v4/members/{Uri.EscapeDataString(urlToken)}/answers?include=data[*].excerpt,content,voteup_count,comment_count,created_time,updated_time,question,author,thumbnail_info&offset={offset}&limit={limit}&sort_by=created",
+            cancellationToken).ConfigureAwait(false), e => ZhihuJson.Feed(e, parser));
+
+    public async Task<ZhihuPagedResult<ZhihuFeedItem>> GetMemberArticlesAsync(string urlToken, int offset = 0, int limit = 15, CancellationToken cancellationToken = default) =>
+        ZhihuJson.Page(await session.GetJsonAsync(
+            $"/api/v4/members/{Uri.EscapeDataString(urlToken)}/articles?include=data[*].excerpt,content,voteup_count,comment_count,created,updated,author,image_url&offset={offset}&limit={limit}&sort_by=created",
+            cancellationToken).ConfigureAwait(false), e => ZhihuJson.Feed(e, parser));
 
     public async Task<bool> VoteAnswerAsync(string answerId, ZhihuVoteType voteType, CancellationToken cancellationToken = default)
     {

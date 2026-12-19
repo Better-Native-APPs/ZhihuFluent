@@ -51,7 +51,7 @@
                         Background="Transparent" BorderThickness="0" Padding="10,4" CornerRadius="4"
                         VerticalAlignment="Center" Click="AccountButton_Click" SizeChanged="AppTitleBar_SizeChanged">
                     <StackPanel Orientation="Horizontal" Spacing="6">
-                        <icons:SymbolIcon Symbol="Person" FontSize="16" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                        <PersonPicture x:Name="AccountAvatar" Width="24" Height="24" DisplayName="知乎用户" />
                         <TextBlock x:Name="AccountButtonText" Text="我的账号" FontSize="13" MaxWidth="100"
                                    TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
                     </StackPanel>
@@ -74,14 +74,11 @@
                 <NavigationViewItem Content="收藏夹" Tag="collections">
                     <NavigationViewItem.Icon><icons:SymbolIcon Symbol="Bookmark" /></NavigationViewItem.Icon>
                 </NavigationViewItem>
+            </NavigationView.MenuItems>
+            <NavigationView.FooterMenuItems>
                 <NavigationViewItem Content="消息通知" Tag="notifications">
                     <NavigationViewItem.Icon><icons:SymbolIcon Symbol="Alert" /></NavigationViewItem.Icon>
                     <NavigationViewItem.InfoBadge><InfoBadge x:Name="UnreadBadge" Value="0" Visibility="Collapsed" /></NavigationViewItem.InfoBadge>
-                </NavigationViewItem>
-            </NavigationView.MenuItems>
-            <NavigationView.FooterMenuItems>
-                <NavigationViewItem x:Name="AccountNavItem" Content="我的账号" Tag="account">
-                    <NavigationViewItem.Icon><icons:SymbolIcon Symbol="Person" /></NavigationViewItem.Icon>
                 </NavigationViewItem>
                 <NavigationViewItem Content="设置" Tag="settings">
                     <NavigationViewItem.Icon><icons:SymbolIcon Symbol="Settings" /></NavigationViewItem.Icon>

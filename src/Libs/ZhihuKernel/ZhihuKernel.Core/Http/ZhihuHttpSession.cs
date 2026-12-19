@@ -167,6 +167,8 @@ public sealed class ZhihuHttpSession : IDisposable
         IReadOnlyDictionary<string, string>? headers, CancellationToken cancellationToken, bool signFirst = false,
         bool allowRefresh = true)
     {
+        if (url.StartsWith("http://", StringComparison.OrdinalIgnoreCase))
+            url = "https://" + url[7..];
         var uri = new Uri(WebRoot, url);
         if (uri.Scheme != Uri.UriSchemeHttps ||
             !(uri.Host.Equals("zhihu.com", StringComparison.OrdinalIgnoreCase) ||

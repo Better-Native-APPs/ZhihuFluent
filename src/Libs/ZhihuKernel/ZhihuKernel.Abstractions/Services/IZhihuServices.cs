@@ -23,6 +23,7 @@ public interface IZhihuAuthService
     event EventHandler? SessionExpired;
 
     Task<ZhihuUser?> TryRestoreSessionAsync(CancellationToken cancellationToken = default);
+    Task<ZhihuUser> GetCurrentUserAsync(CancellationToken cancellationToken = default);
     Task<bool> RefreshSessionAsync(CancellationToken cancellationToken = default);
     void ApplyPreLoginCookies(string rawCookieHeader);
     Task<ZhihuUser> CompleteWebSignInAsync(string rawCookieHeader, CancellationToken cancellationToken = default);
@@ -50,9 +51,12 @@ public interface IZhihuHotService
 
 public interface IZhihuContentService
 {
+    Task<ZhihuQuestionDetail> GetQuestionAsync(string questionId, CancellationToken cancellationToken = default);
     Task<ZhihuAnswerDetail> GetAnswerAsync(string answerId, CancellationToken cancellationToken = default);
     Task<ZhihuPagedResult<ZhihuAnswerDetail>> GetQuestionAnswersAsync(string questionId, int offset = 0, int limit = 10, CancellationToken cancellationToken = default);
     Task<ZhihuArticleDetail> GetArticleAsync(string articleId, CancellationToken cancellationToken = default);
+    Task<ZhihuPagedResult<ZhihuFeedItem>> GetMemberAnswersAsync(string urlToken, int offset = 0, int limit = 15, CancellationToken cancellationToken = default);
+    Task<ZhihuPagedResult<ZhihuFeedItem>> GetMemberArticlesAsync(string urlToken, int offset = 0, int limit = 15, CancellationToken cancellationToken = default);
     Task<bool> VoteAnswerAsync(string answerId, ZhihuVoteType voteType, CancellationToken cancellationToken = default);
     Task<bool> SetFollowMemberAsync(string urlToken, bool follow, CancellationToken cancellationToken = default);
 }

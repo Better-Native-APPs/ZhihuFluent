@@ -4,7 +4,7 @@ using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Documents;
 using Microsoft.UI.Xaml.Media;
-using Microsoft.UI.Xaml.Media.Imaging;
+using Microsoft.UI.Xaml.Media.Animation;
 using Microsoft.UI.Xaml.Shapes;
 using Windows.ApplicationModel.DataTransfer;
 using Windows.UI.Text;
@@ -58,7 +58,7 @@ public sealed class NativeZhihuDocumentRenderer(NativeMathSvgRasterizer math, Ap
             IsTextSelectionEnabled = true,
             FontSize = settings.Current.FontSize,
             LineHeight = settings.Current.LineHeight,
-            FontFamily = new FontFamily(settings.Current.UseSerifFont ? "SimSun" : "Segoe UI"),
+            FontFamily = new FontFamily(settings.Current.UseSerifFont ? "SimSun" : "Microsoft YaHei UI"),
             TextWrapping = TextWrapping.Wrap
         };
         var paragraph = new Paragraph();
@@ -161,41 +161,83 @@ public sealed class NativeZhihuDocumentRenderer(NativeMathSvgRasterizer math, Ap
 
     private UIElement RenderImage(ImageBlock block)
     {
-        var host = new Border { Style = Style("FluentCardStyle"), Padding = new Thickness(0) };
+        var host = new Border { HorizontalAlignment = HorizontalAlignment.Stretch };
         var load = new Button
         {
-            Content = "配图已折叠 · 点击加载", HorizontalAlignment = HorizontalAlignment.Stretch,
-            HorizontalContentAlignment = HorizontalAlignment.Center, Padding = new Thickness(16)
+            Content = "点击加载配图", Style = Style("FluentSubtleButtonStyle"),
+            Foreground = (Brush)Application.Current.Resources["TextFillColorSecondaryBrush"],
+            HorizontalAlignment = HorizontalAlignment.Center, Padding = new Thickness(12, 8, 12, 8)
         };
-        void LoadImage()
+        CancellationTokenSource? cancellation = null;
+        var requested = !settings.Current.CollapseImagesByDefault;
+        var imageLoaded = false;
+        async Task LoadImageAsync()
         {
-            if (!Uri.TryCreate(block.Url, UriKind.Absolute, out var uri) || uri.Scheme is not ("http" or "https"))
+            cancellation?.Cancel();
+            cancellation?.Dispose();
+            cancellation = new CancellationTokenSource();
+            var token = cancellation.Token;
+            var progress = new ProgressRing
             {
-                load.Content = "配图地址不可用";
+                IsActive = true, Width = 24, Height = 24,
+                HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center
+            };
+            AutomationProperties.SetName(progress, "正在加载配图");
+            host.Child = new Border
+            {
+                MinHeight = 160, CornerRadius = new CornerRadius(8),
+                Background = (Brush)Application.Current.Resources["SubtleFillColorSecondaryBrush"],
+                Child = new Grid { Children = { progress } }
+            };
+            var source = await ZhihuImageLoader.LoadAsync(block.Url, maxDecodeWidth: 1200, cancellationToken: token);
+            progress.IsActive = false;
+            if (token.IsCancellationRequested) return;
+            if (source is null)
+            {
+                load.Content = "图片加载失败 · 点击重试";
                 host.Child = load;
                 return;
             }
-            var image = new Image { Stretch = Stretch.Uniform, HorizontalAlignment = HorizontalAlignment.Center };
+            var image = new Image
+            {
+                Source = source, MaxHeight = 680, Stretch = Stretch.Uniform,
+                HorizontalAlignment = HorizontalAlignment.Center
+            };
             if (block.Width > 0) image.MaxWidth = block.Width;
+            AutomationProperties.SetName(image, string.IsNullOrWhiteSpace(block.Caption) ? "配图" : block.Caption);
             var body = new StackPanel { Spacing = 8 };
-            body.Children.Add(image);
+            body.Children.Add(new Border { CornerRadius = new CornerRadius(8), Child = image });
             if (!string.IsNullOrWhiteSpace(block.Caption))
                 body.Children.Add(new TextBlock
                 {
                     Text = block.Caption, TextWrapping = TextWrapping.Wrap, FontSize = 12,
-                    HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(12, 0, 12, 10)
+                    Foreground = (Brush)Application.Current.Resources["TextFillColorSecondaryBrush"],
+                    TextAlignment = TextAlignment.Center, Margin = new Thickness(12, 0, 12, 0)
                 });
-            image.ImageFailed += (_, _) =>
+            body.Loaded += (_, _) =>
             {
-                load.Content = "配图加载失败 · 点击重试";
-                host.Child = load;
+                var fade = new FadeInThemeAnimation();
+                Storyboard.SetTarget(fade, body);
+                var storyboard = new Storyboard();
+                storyboard.Children.Add(fade);
+                storyboard.Begin();
             };
             host.Child = body;
-            image.Source = new BitmapImage(uri);
+            imageLoaded = true;
         }
-        load.Click += (_, _) => LoadImage();
-        if (settings.Current.CollapseImagesByDefault) host.Child = load;
-        else LoadImage();
+        load.Click += async (_, _) => { requested = true; await LoadImageAsync(); };
+        host.Loaded += async (_, _) =>
+        {
+            if (requested && !imageLoaded && cancellation is null) await LoadImageAsync();
+        };
+        host.Unloaded += (_, _) =>
+        {
+            cancellation?.Cancel();
+            cancellation?.Dispose();
+            cancellation = null;
+        };
+        if (requested) _ = LoadImageAsync();
+        else host.Child = load;
         return host;
     }
 

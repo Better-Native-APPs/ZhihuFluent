@@ -10,11 +10,11 @@ public sealed record AppSettings
 {
     public ReadLayoutMode ReadLayoutMode { get; init; } = ReadLayoutMode.ProgressiveSplit;
     public ThemeMode ThemeMode { get; init; } = ThemeMode.System;
-    public double FontSize { get; init; } = 18;
-    public double LineHeight { get; init; } = 32;
-    public double ReadingWidth { get; init; } = 740;
+    public double FontSize { get; init; } = 16;
+    public double LineHeight { get; init; } = 28;
+    public double ReadingWidth { get; init; } = 820;
     public bool UseSerifFont { get; init; }
-    public bool CollapseImagesByDefault { get; init; } = true;
+    public bool CollapseImagesByDefault { get; init; } = false;
     public bool MinimizeToTrayOnClose { get; init; } = true;
     public bool EnableToastNotifications { get; init; } = true;
     public int PollIntervalMinutes { get; init; } = 5;
@@ -63,9 +63,9 @@ public sealed class AppSettingsService
     {
         ReadLayoutMode = Enum.IsDefined(value.ReadLayoutMode) ? value.ReadLayoutMode : ReadLayoutMode.ProgressiveSplit,
         ThemeMode = Enum.IsDefined(value.ThemeMode) ? value.ThemeMode : ThemeMode.System,
-        FontSize = double.IsFinite(value.FontSize) ? Math.Clamp(value.FontSize, 12, 32) : 18,
-        LineHeight = double.IsFinite(value.LineHeight) ? Math.Clamp(value.LineHeight, 20, 60) : 32,
-        ReadingWidth = double.IsFinite(value.ReadingWidth) ? Math.Clamp(value.ReadingWidth, 480, 1100) : 740,
+        FontSize = double.IsFinite(value.FontSize) ? Math.Clamp(value.FontSize, 12, 32) : 16,
+        LineHeight = double.IsFinite(value.LineHeight) ? Math.Clamp(value.LineHeight, 20, 60) : 28,
+        ReadingWidth = double.IsFinite(value.ReadingWidth) ? Math.Clamp(value.ReadingWidth, 480, 1100) : 820,
         PollIntervalMinutes = Math.Clamp(value.PollIntervalMinutes, 2, 60)
     };
 }

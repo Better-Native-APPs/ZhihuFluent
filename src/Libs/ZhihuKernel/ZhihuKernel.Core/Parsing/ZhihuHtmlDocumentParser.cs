@@ -13,7 +13,7 @@ public sealed class ZhihuHtmlDocumentParser : IZhihuDocumentParser
     public ZhihuDocument Parse(string html)
     {
         var document = new HtmlParser().ParseDocument(html ?? "");
-        foreach (var element in document.QuerySelectorAll("script,style,iframe"))
+        foreach (var element in document.QuerySelectorAll("script,style,iframe,noscript"))
             element.Remove();
         return new ZhihuDocument(ReadBlocks(document.Body!));
     }

@@ -2,14 +2,13 @@
     x:Class="ZhihuFluent.App.Pages.FeedPage"
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-    xmlns:controls="using:ZhihuFluent.App.Controls"
-    xmlns:icons="using:FluentIcons.WinUI">
-    <Grid Padding="20,16,20,20" RowSpacing="12">
+    xmlns:controls="using:ZhihuFluent.App.Controls">
+    <Grid x:Name="FeedRoot" RowSpacing="12" KeyDown="FeedRoot_KeyDown">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
             <RowDefinition Height="*" />
         </Grid.RowDefinitions>
-        <StackPanel Spacing="8">
+        <StackPanel Spacing="8" Margin="24,16,24,0">
             <InfoBar x:Name="FeedNotice" IsOpen="False" Severity="Warning">
                 <StackPanel x:Name="FeedRecoveryActions" Orientation="Horizontal" Spacing="8" Visibility="Collapsed">
                     <Button Content="重试" Click="RefreshFeed_Click" />
@@ -17,13 +16,13 @@
                 </StackPanel>
             </InfoBar>
         </StackPanel>
-        <Grid x:Name="FeedLayout" Grid.Row="1" SizeChanged="FeedLayout_SizeChanged">
+        <Grid x:Name="FeedLayout" Grid.Row="1" Padding="24,16,24,20" SizeChanged="FeedLayout_SizeChanged">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition x:Name="FeedColumnDefinition" Width="*" />
                 <ColumnDefinition x:Name="GutterDefinition" Width="0" />
                 <ColumnDefinition x:Name="ReaderColumnDefinition" Width="0" />
             </Grid.ColumnDefinitions>
-            <Grid x:Name="FeedColumn" MaxWidth="740" HorizontalAlignment="Center" RowSpacing="12">
+            <Grid x:Name="FeedColumn" MaxWidth="880" HorizontalAlignment="Center" RowSpacing="12">
                 <Grid.Transitions><TransitionCollection><RepositionThemeTransition /></TransitionCollection></Grid.Transitions>
                 <Grid.RowDefinitions>
                     <RowDefinition Height="Auto" />
@@ -36,13 +35,14 @@
                         <ColumnDefinition Width="Auto" />
                     </Grid.ColumnDefinitions>
                     <TextBlock x:Name="FeedTitle" Text="推荐" Style="{StaticResource SubtitleTextBlockStyle}" VerticalAlignment="Center" />
-                    <Button Grid.Column="1" Content="刷新" Click="RefreshFeed_Click" />
+                    <Button Grid.Column="1" Content="刷新" Style="{StaticResource FluentSubtleButtonStyle}" Click="RefreshFeed_Click" />
                 </Grid>
                 <ComboBox x:Name="CollectionPicker" Grid.Row="1" Header="收藏夹" HorizontalAlignment="Stretch"
                           Visibility="Collapsed" SelectionChanged="CollectionPicker_SelectionChanged" />
-                <ScrollViewer x:Name="FeedScroll" Grid.Row="2" HorizontalScrollBarVisibility="Disabled" HorizontalContentAlignment="Stretch">
+                <ScrollViewer x:Name="FeedScroll" Grid.Row="2" HorizontalScrollBarVisibility="Disabled"
+                              HorizontalContentAlignment="Stretch" ViewChanged="FeedScroll_ViewChanged">
                     <StackPanel Spacing="12">
-                        <ProgressRing x:Name="FeedBusy" IsActive="False" Width="28" Height="28" />
+                        <ProgressRing x:Name="FeedBusy" IsActive="False" Width="28" Height="28" Visibility="Collapsed" />
                         <StackPanel x:Name="FeedCards" Spacing="12">
                             <StackPanel.ChildrenTransitions>
                                 <TransitionCollection><EntranceThemeTransition /><RepositionThemeTransition /></TransitionCollection>
@@ -51,51 +51,84 @@
                         <TextBlock x:Name="EmptyFeed" Text="暂时没有内容，试试刷新或热榜" TextWrapping="Wrap"
                                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                                    HorizontalAlignment="Center" Visibility="Collapsed" />
-                        <Button x:Name="MoreFeedButton" Content="加载更多" HorizontalAlignment="Center" Click="MoreFeed_Click" Visibility="Collapsed" />
+                        <ProgressRing x:Name="MoreFeedBusy" IsActive="False" Width="22" Height="22" Visibility="Collapsed" />
+                        <TextBlock x:Name="FeedEndCaption" Text="已加载全部内容" FontSize="12" Margin="0,8,0,12"
+                                   Foreground="{ThemeResource TextFillColorTertiaryBrush}"
+                                   HorizontalAlignment="Center" Visibility="Collapsed" />
+                        <Button x:Name="FeedRetryButton" Content="加载失败，点击重试" Style="{StaticResource FluentSubtleButtonStyle}"
+                                HorizontalAlignment="Center" Click="RetryFeed_Click" Visibility="Collapsed" />
                     </StackPanel>
                 </ScrollViewer>
             </Grid>
             <Border x:Name="ReadingSurface" Grid.Column="2" Background="{ThemeResource QuietReadingSurfaceBrush}"
                     BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1" CornerRadius="8" Visibility="Collapsed">
                 <Border.Transitions><TransitionCollection><EntranceThemeTransition /><RepositionThemeTransition /></TransitionCollection></Border.Transitions>
-                <SplitView x:Name="ReaderSplit" PanePlacement="Right" DisplayMode="Overlay" OpenPaneLength="340"
-                           IsPaneOpen="False" PaneBackground="{ThemeResource QuietReadingSurfaceBrush}">
-                    <SplitView.Pane><controls:CommentsPaneControl x:Name="CommentsPane" /></SplitView.Pane>
+                <Grid>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="*" />
+                        <RowDefinition Height="Auto" />
+                    </Grid.RowDefinitions>
                     <Grid>
-                        <Grid.RowDefinitions>
-                            <RowDefinition Height="*" />
-                            <RowDefinition Height="Auto" />
-                        </Grid.RowDefinitions>
-                        <Grid>
-                            <ScrollViewer x:Name="ReaderScroll" Padding="28,24,28,32">
-                                <StackPanel x:Name="ReaderDocumentHost" Spacing="18" MaxWidth="740" HorizontalAlignment="Stretch" />
-                            </ScrollViewer>
-                            <TextBlock x:Name="ReaderPlaceholder" Text="从左侧选择一篇回答，开始安静阅读"
-                                       HorizontalAlignment="Center" VerticalAlignment="Center" TextWrapping="Wrap" Margin="24" />
-                            <ProgressRing x:Name="ReaderBusy" Width="32" Height="32" IsActive="False" />
-                        </Grid>
-                        <CommandBar x:Name="ReaderCommands" Grid.Row="1" DefaultLabelPosition="Right" IsOpen="False"
-                                    Background="{ThemeResource QuietReadingSurfaceBrush}">
-                            <AppBarButton x:Name="UpvoteButton" Label="赞同" Click="Upvote_Click">
-                                <AppBarButton.Icon><icons:SymbolIcon Symbol="ThumbLike" /></AppBarButton.Icon>
-                            </AppBarButton>
-                            <AppBarButton x:Name="DownvoteButton" Label="反对" Click="Downvote_Click">
-                                <AppBarButton.Icon><icons:SymbolIcon Symbol="ThumbDislike" /></AppBarButton.Icon>
-                            </AppBarButton>
-                            <AppBarButton Label="评论" Click="Comments_Click">
-                                <AppBarButton.Icon><icons:SymbolIcon Symbol="Comment" /></AppBarButton.Icon>
-                            </AppBarButton>
-                            <AppBarButton Label="收藏" Click="Bookmark_Click">
-                                <AppBarButton.Icon><icons:SymbolIcon Symbol="Bookmark" /></AppBarButton.Icon>
-                            </AppBarButton>
-                            <CommandBar.SecondaryCommands>
-                                <AppBarButton Icon="Refresh" Label="刷新" Click="RefreshArticle_Click" />
-                                <AppBarButton Icon="FullScreen" Label="专注模式" Click="Focus_Click" />
-                                <AppBarButton Icon="Back" Label="收起" Click="Collapse_Click" />
-                            </CommandBar.SecondaryCommands>
-                        </CommandBar>
+                        <ScrollViewer x:Name="ReaderScroll" Padding="40,28,40,36" HorizontalScrollBarVisibility="Disabled"
+                                      HorizontalContentAlignment="Stretch" SizeChanged="ReaderScroll_SizeChanged">
+                            <StackPanel x:Name="ReaderDocumentHost" Spacing="18" MaxWidth="780" HorizontalAlignment="Stretch" />
+                        </ScrollViewer>
+                        <TextBlock x:Name="ReaderPlaceholder" Text="从左侧选择一篇回答，开始安静阅读"
+                                   HorizontalAlignment="Center" VerticalAlignment="Center" TextWrapping="Wrap" Margin="24" />
+                        <ProgressRing x:Name="ReaderBusy" Width="32" Height="32" IsActive="False" Visibility="Collapsed" />
                     </Grid>
-                </SplitView>
+                    <Border x:Name="ReaderCommands" Grid.Row="1" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                            BorderThickness="0,1,0,0" Padding="24,10" Background="{ThemeResource QuietReadingSurfaceBrush}"
+                            Visibility="Collapsed">
+                        <Grid x:Name="ReaderFooterLayout" ColumnSpacing="12" RowSpacing="8" SizeChanged="ReaderFooterLayout_SizeChanged">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="Auto" />
+                            </Grid.RowDefinitions>
+                            <Grid x:Name="ReaderPrimaryActions" ColumnSpacing="8" RowSpacing="6">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+                                <Grid.RowDefinitions>
+                                    <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="Auto" />
+                                </Grid.RowDefinitions>
+                                <StackPanel Orientation="Horizontal" Spacing="4">
+                                    <Button x:Name="UpvoteButton" Content="▲ 赞同" Style="{StaticResource ZhihuVoteButtonStyle}" Click="Upvote_Click" />
+                                    <Button x:Name="DownvoteButton" Content="▼" Padding="8,5" Style="{StaticResource ZhihuVoteButtonStyle}"
+                                            AutomationProperties.Name="反对" Click="Downvote_Click" />
+                                </StackPanel>
+                                <StackPanel x:Name="ReaderSocialActions" Grid.Column="1" Orientation="Horizontal" Spacing="4">
+                                    <Button x:Name="ReaderCommentsButton" Content="💬 评论" Style="{StaticResource FeedActionButtonStyle}" Click="Comments_Click" />
+                                    <Button x:Name="ReaderBookmarkButton" Content="★ 收藏" Style="{StaticResource FeedActionButtonStyle}" Click="Bookmark_Click" />
+                                </StackPanel>
+                            </Grid>
+                            <StackPanel x:Name="ReaderSecondaryActions" Grid.Column="1" Orientation="Horizontal"
+                                        HorizontalAlignment="Right" Spacing="2">
+                                <Button x:Name="ReaderPreviousButton" Content="‹ 上一个" Style="{StaticResource FeedActionButtonStyle}"
+                                        Visibility="Collapsed" Click="PreviousAnswer_Click" />
+                                <Button x:Name="ReaderNextButton" Content="下一个 ›" Style="{StaticResource FeedActionButtonStyle}"
+                                        Visibility="Collapsed" Click="NextAnswer_Click" />
+                                <Button Content="刷新" Style="{StaticResource FeedActionButtonStyle}" Click="RefreshArticle_Click" />
+                                <Button Content="专注模式" Style="{StaticResource FeedActionButtonStyle}" Click="Focus_Click" />
+                                <Button Content="收起" Style="{StaticResource FeedActionButtonStyle}" Click="Collapse_Click" />
+                            </StackPanel>
+                        </Grid>
+                    </Border>
+                </Grid>
+            </Border>
+        </Grid>
+        <Grid x:Name="CommentsOverlay" Grid.RowSpan="2" Visibility="Collapsed">
+            <Border x:Name="CommentsScrim" Background="#66000000" Tapped="CommentsScrim_Tapped" />
+            <Border x:Name="CommentsSheetHost" Background="{ThemeResource ZhihuElevatedSurfaceBrush}"
+                    BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1">
+                <Border.RenderTransform><TranslateTransform x:Name="CommentsSheetTranslation" /></Border.RenderTransform>
+                <controls:CommentsPaneControl x:Name="CommentsPane" />
             </Border>
         </Grid>
     </Grid>
