@@ -159,6 +159,8 @@ public sealed partial class ReaderPage : Page
         _settings.Changed += OnSettingsChanged;
         if (!FloatingDockShadow.Receivers.Contains(ReaderScroll))
             FloatingDockShadow.Receivers.Add(ReaderScroll);
+        if (!InlineCommentsShadow.Receivers.Contains(ReaderScroll))
+            InlineCommentsShadow.Receivers.Add(ReaderScroll);
         UpdateResponsiveLayout();
         if (_pendingLoad)
         {
@@ -829,12 +831,22 @@ public sealed partial class ReaderPage : Page
 
         if (_activeEntry is not null && _activeEntry.AuthorBar.ActualHeight > 0)
         {
-            var authorBottom = _activeEntry.AuthorBar
-                .TransformToVisual(ReaderScroll)
-                .TransformPoint(new Windows.Foundation.Point(0, _activeEntry.AuthorBar.ActualHeight)).Y;
-            var shouldShow = authorBottom < 4;
-            if (shouldShow != _dockAuthorVisible)
-                AnimateDockAuthor(shouldShow);
+            var leftAuthorVisible = LeftSidebarScroll.Visibility == Visibility.Visible
+                && ActiveAuthorCard.Visibility == Visibility.Visible;
+            if (leftAuthorVisible)
+            {
+                if (_dockAuthorVisible || DockAuthorHost.Visibility == Visibility.Visible)
+                    ResetDockAuthorImmediate();
+            }
+            else
+            {
+                var authorBottom = _activeEntry.AuthorBar
+                    .TransformToVisual(ReaderScroll)
+                    .TransformPoint(new Windows.Foundation.Point(0, _activeEntry.AuthorBar.ActualHeight)).Y;
+                var shouldShow = authorBottom < 4;
+                if (shouldShow != _dockAuthorVisible)
+                    AnimateDockAuthor(shouldShow);
+            }
         }
     }
 
@@ -976,7 +988,21 @@ public sealed partial class ReaderPage : Page
 
         var hasQuestion = HasQuestionContext;
         var supportsInline = SupportsInlineCommentsSidebar(width);
-        var nextTier = hasQuestion && width >= 1460
+
+        // Generous dead-center reading column — ALWAYS mathematically locked at viewport center,
+        // NEVER shifted or narrowed when left/right side panels open or collapse!
+        var compactPaper = width < 700;
+        var horizontalPad = compactPaper ? 14.0 : 20.0;
+        var targetCenterWidth = Math.Clamp(Math.Max(940, _settings.Current.ReadingWidth), 680, 1020);
+        var effectiveCenterWidth = Math.Min(targetCenterWidth, Math.Max(320, width - horizontalPad * 2));
+        var freeSide = Math.Max(0, (width - effectiveCenterWidth) / 2.0);
+
+        // Left pinned sidebar only appears when there is genuine zero-overlap space on the left
+        var showLeftSidebar = hasQuestion && freeSide >= 336;
+        var showRightSidebar = supportsInline && !_inlineCommentsCollapsed;
+        var verticalDock = width >= 960;
+
+        var nextTier = showLeftSidebar
             ? LayoutTier.WideThreeCol
             : supportsInline
                 ? LayoutTier.MediumTwoCol
@@ -984,33 +1010,58 @@ public sealed partial class ReaderPage : Page
         var tierChanged = nextTier != _layoutTier;
         _layoutTier = nextTier;
 
-        var showLeftSidebar = nextTier == LayoutTier.WideThreeCol && hasQuestion;
-        var showRightSidebar = supportsInline && !_inlineCommentsCollapsed;
-        var verticalDock = width >= 860;
+        // Dead-center Reading Waterfall (strictly symmetric padding so it NEVER moves off-center)
+        PaperColumn.MaxWidth = targetCenterWidth;
+        PaperOuterHost.Padding = new Thickness(
+            horizontalPad,
+            14,
+            horizontalPad,
+            verticalDock ? 56 : 96);
 
-        // Column 0: Larger Pinned Left Sidebar (336px content + 16px right gap = 352px)
-        LeftSidebarCol.Width = showLeftSidebar ? new GridLength(352) : new GridLength(0);
+        // Far-Left Pinned Sidebar (independent layer, 320px wide, zero shift to center)
+        LeftSidebarScroll.Width = freeSide >= 360 ? 336 : 316;
         LeftSidebarScroll.Visibility = showLeftSidebar ? Visibility.Visible : Visibility.Collapsed;
         ActiveAuthorCard.Visibility = showLeftSidebar && _activeEntry is not null ? Visibility.Visible : Visibility.Collapsed;
 
+        // Dynamic Author Deduplication: hide dock author avatar whenever left Author Card is already shown
+        if (showLeftSidebar && _activeEntry is not null && (_dockAuthorVisible || DockAuthorHost.Visibility == Visibility.Visible))
+            ResetDockAuthorImmediate();
+
         // Reparent QuestionContextHeader cleanly without duplicating controls
         MoveQuestionHeaderTo(showLeftSidebar ? LeftSidebarQuestionHost : InlineQuestionHost);
-        ApplyQuestionHeaderLayout(inSidebar: showLeftSidebar, compact: width < 700);
+        ApplyQuestionHeaderLayout(inSidebar: showLeftSidebar, compact: compactPaper);
 
-        // Column 3: Far-Right Pinned Comments Panel (360px content + 16px gap in wide, 340px + 16px in medium)
-        var rightContentWidth = width >= 1320 ? 360 : 340;
-        RightCommentsCol.Width = showRightSidebar ? new GridLength(rightContentWidth + 16) : new GridLength(0);
+        // Far-Right Pinned Comments Panel (independent layer, NEVER shifts center reading column)
+        var rightContentWidth = freeSide >= 376 ? 352 : (width >= 1320 ? 336 : 320);
+        InlineCommentsHost.Width = rightContentWidth;
         InlineCommentsHost.Visibility = showRightSidebar ? Visibility.Visible : Visibility.Collapsed;
 
-        // Column 2 vs Bottom Horizontal: Windows 11 Fluent FloatingDock
+        // Windows 11 Fluent FloatingDock (hugs right edge of dead-center reading column, zero overlap with comments)
         if (verticalDock)
         {
-            Grid.SetColumn(FloatingDock, 2);
-            FloatingDock.HorizontalAlignment = HorizontalAlignment.Center;
+            const double dockWidth = 58;
+            var dockLeft = Math.Round((width + effectiveCenterWidth) / 2.0 + 12);
+            var rightEdgeLimit = showRightSidebar
+                ? width - rightContentWidth - 24
+                : width - 16;
+
+            if (dockLeft + dockWidth <= rightEdgeLimit)
+            {
+                FloatingDock.HorizontalAlignment = HorizontalAlignment.Left;
+                FloatingDock.Margin = new Thickness(dockLeft, 0, 0, 0);
+            }
+            else if (showRightSidebar)
+            {
+                FloatingDock.HorizontalAlignment = HorizontalAlignment.Right;
+                FloatingDock.Margin = new Thickness(0, 0, rightContentWidth + 24, 0);
+            }
+            else
+            {
+                FloatingDock.HorizontalAlignment = HorizontalAlignment.Right;
+                FloatingDock.Margin = new Thickness(0, 0, 12, 0);
+            }
+
             FloatingDock.VerticalAlignment = VerticalAlignment.Center;
-            FloatingDock.Margin = showRightSidebar
-                ? new Thickness(10, 0, 2, 0)
-                : new Thickness(10, 0, 8, 0);
             FloatingDock.Padding = new Thickness(4, 6, 4, 6);
             FloatingDock.CornerRadius = new CornerRadius(8);
             FloatingDock.Translation = new System.Numerics.Vector3(0, 0, 16);
@@ -1025,7 +1076,6 @@ public sealed partial class ReaderPage : Page
         }
         else
         {
-            Grid.SetColumn(FloatingDock, 1);
             FloatingDock.HorizontalAlignment = HorizontalAlignment.Center;
             FloatingDock.VerticalAlignment = VerticalAlignment.Bottom;
             FloatingDock.Margin = new Thickness(16, 0, 16, 18);
@@ -1040,32 +1090,6 @@ public sealed partial class ReaderPage : Page
             SetDividerOrientation(DockAuthorDivider, vertical: true);
             SetDividerOrientation(DockDivider1, vertical: true);
             SetDividerOrientation(DockDividerMore, vertical: true);
-        }
-
-        // Column 1: Center Reading Waterfall widths & padding
-        var configuredWidth = Math.Clamp(_settings.Current.ReadingWidth, 680, 960);
-        if (showLeftSidebar)
-        {
-            ReaderLayoutGrid.Padding = new Thickness(16, 14, 16, 16);
-            PaperOuterHost.Padding = new Thickness(0, 0, 0, 48);
-            PaperColumn.MaxWidth = showRightSidebar ? Math.Min(configuredWidth, 900) : Math.Max(configuredWidth, 900);
-        }
-        else if (nextTier == LayoutTier.MediumTwoCol)
-        {
-            ReaderLayoutGrid.Padding = new Thickness(16, 14, 16, 16);
-            PaperOuterHost.Padding = new Thickness(0, 0, 0, 48);
-            PaperColumn.MaxWidth = showRightSidebar ? Math.Min(configuredWidth, 940) : Math.Max(configuredWidth, 940);
-        }
-        else
-        {
-            var compactPaper = width < 700;
-            ReaderLayoutGrid.Padding = new Thickness(0);
-            PaperOuterHost.Padding = new Thickness(
-                compactPaper ? 14 : 20,
-                12,
-                verticalDock ? 6 : (compactPaper ? 14 : 20),
-                verticalDock ? 48 : 96);
-            PaperColumn.MaxWidth = Math.Max(920, configuredWidth);
         }
 
         // Stream header & comments sidebar toggle button

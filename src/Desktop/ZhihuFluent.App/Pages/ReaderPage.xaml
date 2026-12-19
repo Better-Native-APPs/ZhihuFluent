@@ -19,111 +19,15 @@
             </InfoBar>
         </Border>
 
-        <Grid x:Name="ReaderLayoutGrid" Grid.Row="1" Padding="16,14,16,16">
-            <Grid.ColumnDefinitions>
-                <ColumnDefinition x:Name="LeftSidebarCol" Width="0" />
-                <ColumnDefinition x:Name="CenterReadingCol" Width="*" />
-                <ColumnDefinition x:Name="FloatingDockCol" Width="Auto" />
-                <ColumnDefinition x:Name="RightCommentsCol" Width="0" />
-            </Grid.ColumnDefinitions>
-
-            <!-- Column 0: Spacious Pinned Left Sidebar (336px content + 16px right gap) -->
-            <ScrollViewer x:Name="LeftSidebarScroll"
-                          Grid.Column="0"
-                          Margin="0,0,16,0"
-                          HorizontalScrollBarVisibility="Disabled"
-                          VerticalScrollBarVisibility="Auto"
-                          HorizontalContentAlignment="Stretch"
-                          Visibility="Collapsed">
-                <StackPanel x:Name="LeftSidebarStack" Spacing="14" Padding="0,0,2,16">
-                    <StackPanel x:Name="LeftSidebarQuestionHost" Spacing="14" />
-                    <Border x:Name="ActiveAuthorCard"
-                            Style="{StaticResource FluentCardStyle}"
-                            Padding="22,20"
-                            Visibility="Collapsed">
-                        <StackPanel Spacing="16">
-                            <Grid ColumnSpacing="12">
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="Auto" />
-                                    <ColumnDefinition Width="*" />
-                                </Grid.ColumnDefinitions>
-                                <PersonPicture x:Name="SideAuthorAvatar"
-                                               Width="48"
-                                               Height="48"
-                                               DisplayName="知乎用户"
-                                               VerticalAlignment="Top" />
-                                <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="4">
-                                    <TextBlock x:Name="SideAuthorName"
-                                               Text="知乎用户"
-                                               FontSize="16"
-                                               FontWeight="SemiBold"
-                                               MaxLines="1"
-                                               TextTrimming="CharacterEllipsis" />
-                                    <TextBlock x:Name="SideAuthorHeadline"
-                                               Text="知乎答主"
-                                               FontSize="13"
-                                               LineHeight="19"
-                                               Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                                               MaxLines="2"
-                                               TextWrapping="Wrap"
-                                               TextTrimming="CharacterEllipsis" />
-                                </StackPanel>
-                            </Grid>
-                            <Border CornerRadius="4"
-                                    Background="{ThemeResource SubtleFillColorSecondaryBrush}"
-                                    Padding="8,10">
-                                <Grid>
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="*" />
-                                        <ColumnDefinition Width="*" />
-                                        <ColumnDefinition Width="*" />
-                                    </Grid.ColumnDefinitions>
-                                    <StackPanel HorizontalAlignment="Center" Spacing="2">
-                                        <TextBlock x:Name="SideAuthorAnswersText" Text="0" FontSize="15" FontWeight="SemiBold" HorizontalAlignment="Center" />
-                                        <TextBlock Text="回答" FontSize="11" Foreground="{ThemeResource TextFillColorSecondaryBrush}" HorizontalAlignment="Center" />
-                                    </StackPanel>
-                                    <StackPanel Grid.Column="1" HorizontalAlignment="Center" Spacing="2">
-                                        <TextBlock x:Name="SideAuthorArticlesText" Text="0" FontSize="15" FontWeight="SemiBold" HorizontalAlignment="Center" />
-                                        <TextBlock Text="文章" FontSize="11" Foreground="{ThemeResource TextFillColorSecondaryBrush}" HorizontalAlignment="Center" />
-                                    </StackPanel>
-                                    <StackPanel Grid.Column="2" HorizontalAlignment="Center" Spacing="2">
-                                        <TextBlock x:Name="SideAuthorFollowersText" Text="0" FontSize="15" FontWeight="SemiBold" HorizontalAlignment="Center" />
-                                        <TextBlock Text="关注者" FontSize="11" Foreground="{ThemeResource TextFillColorSecondaryBrush}" HorizontalAlignment="Center" />
-                                    </StackPanel>
-                                </Grid>
-                            </Border>
-                            <Grid ColumnSpacing="8">
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="*" />
-                                    <ColumnDefinition Width="*" />
-                                </Grid.ColumnDefinitions>
-                                <Button x:Name="SideAuthorFollowButton"
-                                        HorizontalAlignment="Stretch"
-                                        Padding="10,7"
-                                        CornerRadius="4"
-                                        Click="SideAuthorFollow_Click" />
-                                <Button x:Name="SideAuthorProfileButton"
-                                        Grid.Column="1"
-                                        Content="主页"
-                                        HorizontalAlignment="Stretch"
-                                        Padding="10,7"
-                                        CornerRadius="4"
-                                        Click="SideAuthorProfile_Click" />
-                            </Grid>
-                        </StackPanel>
-                    </Border>
-                </StackPanel>
-            </ScrollViewer>
-
-            <!-- Column 1: Center Reading Waterfall -->
+        <Grid x:Name="ReaderLayoutGrid" Grid.Row="1">
+            <!-- Full-width ScrollViewer: Center Reading Column is ALWAYS mathematically locked dead-center -->
             <ScrollViewer x:Name="ReaderScroll"
-                          Grid.Column="1"
                           HorizontalScrollBarVisibility="Disabled"
                           HorizontalContentAlignment="Stretch"
                           ViewChanged="ReaderScroll_ViewChanged">
-                <Grid x:Name="PaperOuterHost" Padding="0,0,0,48" VerticalAlignment="Top">
+                <Grid x:Name="PaperOuterHost" Padding="20,14,20,56" VerticalAlignment="Top">
                     <StackPanel x:Name="PaperColumn"
-                                MaxWidth="900"
+                                MaxWidth="940"
                                 HorizontalAlignment="Stretch"
                                 VerticalAlignment="Top"
                                 Spacing="14">
@@ -345,18 +249,107 @@
                 </Grid>
             </ScrollViewer>
 
-            <!-- Column 2: Windows 11 Fluent Vertical Floating Dock (Dedicated Auto column = zero overlap) -->
+            <!-- Far-Left Pinned Sidebar (independent layer: NEVER shifts center reading column) -->
+            <ScrollViewer x:Name="LeftSidebarScroll"
+                          Width="320"
+                          HorizontalAlignment="Left"
+                          VerticalAlignment="Stretch"
+                          Margin="16,14,0,16"
+                          HorizontalScrollBarVisibility="Disabled"
+                          VerticalScrollBarVisibility="Auto"
+                          HorizontalContentAlignment="Stretch"
+                          Visibility="Collapsed">
+                <StackPanel x:Name="LeftSidebarStack" Spacing="14" Padding="0,0,2,16">
+                    <StackPanel x:Name="LeftSidebarQuestionHost" Spacing="14" />
+                    <Border x:Name="ActiveAuthorCard"
+                            Style="{StaticResource FluentCardStyle}"
+                            Padding="22,20"
+                            Visibility="Collapsed">
+                        <StackPanel Spacing="16">
+                            <Grid ColumnSpacing="12">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+                                <PersonPicture x:Name="SideAuthorAvatar"
+                                               Width="48"
+                                               Height="48"
+                                               DisplayName="知乎用户"
+                                               VerticalAlignment="Top" />
+                                <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="4">
+                                    <TextBlock x:Name="SideAuthorName"
+                                               Text="知乎用户"
+                                               FontSize="16"
+                                               FontWeight="SemiBold"
+                                               MaxLines="1"
+                                               TextTrimming="CharacterEllipsis" />
+                                    <TextBlock x:Name="SideAuthorHeadline"
+                                               Text="知乎答主"
+                                               FontSize="13"
+                                               LineHeight="19"
+                                               Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                               MaxLines="2"
+                                               TextWrapping="Wrap"
+                                               TextTrimming="CharacterEllipsis" />
+                                </StackPanel>
+                            </Grid>
+                            <Border CornerRadius="4"
+                                    Background="{ThemeResource SubtleFillColorSecondaryBrush}"
+                                    Padding="8,10">
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <StackPanel HorizontalAlignment="Center" Spacing="2">
+                                        <TextBlock x:Name="SideAuthorAnswersText" Text="0" FontSize="15" FontWeight="SemiBold" HorizontalAlignment="Center" />
+                                        <TextBlock Text="回答" FontSize="11" Foreground="{ThemeResource TextFillColorSecondaryBrush}" HorizontalAlignment="Center" />
+                                    </StackPanel>
+                                    <StackPanel Grid.Column="1" HorizontalAlignment="Center" Spacing="2">
+                                        <TextBlock x:Name="SideAuthorArticlesText" Text="0" FontSize="15" FontWeight="SemiBold" HorizontalAlignment="Center" />
+                                        <TextBlock Text="文章" FontSize="11" Foreground="{ThemeResource TextFillColorSecondaryBrush}" HorizontalAlignment="Center" />
+                                    </StackPanel>
+                                    <StackPanel Grid.Column="2" HorizontalAlignment="Center" Spacing="2">
+                                        <TextBlock x:Name="SideAuthorFollowersText" Text="0" FontSize="15" FontWeight="SemiBold" HorizontalAlignment="Center" />
+                                        <TextBlock Text="关注者" FontSize="11" Foreground="{ThemeResource TextFillColorSecondaryBrush}" HorizontalAlignment="Center" />
+                                    </StackPanel>
+                                </Grid>
+                            </Border>
+                            <Grid ColumnSpacing="8">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+                                <Button x:Name="SideAuthorFollowButton"
+                                        HorizontalAlignment="Stretch"
+                                        Padding="10,7"
+                                        CornerRadius="4"
+                                        Click="SideAuthorFollow_Click" />
+                                <Button x:Name="SideAuthorProfileButton"
+                                        Grid.Column="1"
+                                        Content="主页"
+                                        HorizontalAlignment="Stretch"
+                                        Padding="10,7"
+                                        CornerRadius="4"
+                                        Click="SideAuthorProfile_Click" />
+                            </Grid>
+                        </StackPanel>
+                    </Border>
+                </StackPanel>
+            </ScrollViewer>
+
+            <!-- Windows 11 Fluent Vertical Floating Dock (hugs right edge of dead-center reading column) -->
             <Border x:Name="FloatingDock"
-                    Grid.Column="2"
                     Background="{ThemeResource LayerOnMicaBaseAltFillColorDefaultBrush}"
                     BorderBrush="{ThemeResource SurfaceStrokeColorFlyoutBrush}"
                     BorderThickness="1"
                     CornerRadius="8"
                     Padding="4,6"
                     Translation="0,0,16"
-                    HorizontalAlignment="Center"
+                    HorizontalAlignment="Right"
                     VerticalAlignment="Center"
-                    Margin="10,0,4,0"
+                    Margin="0,0,16,0"
                     Visibility="Collapsed">
                 <Border.Shadow>
                     <ThemeShadow x:Name="FloatingDockShadow" />
@@ -487,14 +480,22 @@
                 </StackPanel>
             </Border>
 
-            <!-- Column 3: Far-Right Pinned Live Comments Panel (360px content + 16px left gap, collapsible) -->
+            <!-- Far-Right Pinned Live Comments Panel (independent layer: NEVER shifts center reading column) -->
             <Border x:Name="InlineCommentsHost"
-                    Grid.Column="3"
-                    Margin="16,0,0,0"
-                    Style="{StaticResource FluentCardStyle}"
-                    Padding="0"
+                    Width="340"
+                    HorizontalAlignment="Right"
                     VerticalAlignment="Stretch"
+                    Margin="0,14,16,16"
+                    Background="{ThemeResource ZhihuElevatedSurfaceBrush}"
+                    BorderBrush="{ThemeResource SurfaceStrokeColorFlyoutBrush}"
+                    BorderThickness="1"
+                    CornerRadius="8"
+                    Padding="0"
+                    Translation="0,0,24"
                     Visibility="Collapsed">
+                <Border.Shadow>
+                    <ThemeShadow x:Name="InlineCommentsShadow" />
+                </Border.Shadow>
                 <controls:CommentsPaneControl x:Name="InlineCommentsPane" />
             </Border>
         </Grid>
