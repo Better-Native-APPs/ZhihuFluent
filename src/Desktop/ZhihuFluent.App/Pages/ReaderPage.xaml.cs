@@ -2,6 +2,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
+using Microsoft.UI.Xaml.Automation.Peers;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Input;
@@ -346,6 +347,9 @@ public sealed partial class ReaderPage : Page
                 UpdateDockState();
                 UpdateResponsiveLayout();
                 ReaderScroll.ChangeView(null, 0, null, disableAnimation: true);
+                var loadedTitle = _streamEntries[0].Content.Title;
+                if (!string.IsNullOrWhiteSpace(loadedTitle))
+                    AccessibilityAnnouncer.Announce(ReaderRoot, $"已加载正文：{loadedTitle}", "ZhihuFluent.ReaderLoaded");
             }
             else
             {
@@ -546,7 +550,7 @@ public sealed partial class ReaderPage : Page
 
         if (content.Kind == ZhihuContentKind.Article && !string.IsNullOrWhiteSpace(content.Title))
         {
-            bodyStack.Children.Add(new TextBlock
+            var articleTitle = new TextBlock
             {
                 Text = content.Title,
                 FontSize = 24,
@@ -554,7 +558,10 @@ public sealed partial class ReaderPage : Page
                 LineHeight = 34,
                 TextWrapping = TextWrapping.Wrap,
                 IsTextSelectionEnabled = true
-            });
+            };
+            AutomationProperties.SetAutomationId(articleTitle, "ArticleTitleText");
+            AutomationProperties.SetHeadingLevel(articleTitle, AutomationHeadingLevel.Level1);
+            bodyStack.Children.Add(articleTitle);
         }
 
         // Author bar (40x40 avatar + name + headline + Fluent follow button)
@@ -562,22 +569,26 @@ public sealed partial class ReaderPage : Page
         authorBar.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         authorBar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
+        var displayAuthorName = string.IsNullOrWhiteSpace(content.Author.Name) ? "知乎用户" : content.Author.Name;
         var avatar = new PersonPicture
         {
             Width = 40,
             Height = 40,
-            DisplayName = string.IsNullOrWhiteSpace(content.Author.Name) ? "知乎用户" : content.Author.Name,
+            DisplayName = displayAuthorName,
             VerticalAlignment = VerticalAlignment.Center
         };
+        AutomationProperties.SetAccessibilityView(avatar, AccessibilityView.Raw);
         var authorTextStack = new StackPanel { Spacing = 2, VerticalAlignment = VerticalAlignment.Center };
-        authorTextStack.Children.Add(new TextBlock
+        var authorNameBlock = new TextBlock
         {
-            Text = string.IsNullOrWhiteSpace(content.Author.Name) ? "知乎用户" : content.Author.Name,
+            Text = displayAuthorName,
             FontSize = 15,
             FontWeight = FontWeights.SemiBold,
             MaxLines = 1,
             TextTrimming = TextTrimming.CharacterEllipsis
-        });
+        };
+        AutomationProperties.SetHeadingLevel(authorNameBlock, AutomationHeadingLevel.Level3);
+        authorTextStack.Children.Add(authorNameBlock);
         if (!string.IsNullOrWhiteSpace(content.Author.Headline))
         {
             authorTextStack.Children.Add(new TextBlock
@@ -603,7 +614,7 @@ public sealed partial class ReaderPage : Page
             HorizontalAlignment = HorizontalAlignment.Left,
             HorizontalContentAlignment = HorizontalAlignment.Left
         };
-        AutomationProperties.SetName(authorTrigger, $"查看作者 {content.Author.Name} 信息");
+        AutomationProperties.SetName(authorTrigger, $"查看作者 {displayAuthorName} 信息");
         authorBar.Children.Add(authorTrigger);
 
         var hasToken = !string.IsNullOrWhiteSpace(content.Author.UrlToken);
@@ -613,7 +624,7 @@ public sealed partial class ReaderPage : Page
             IsEnabled = hasToken,
             Visibility = hasToken ? Visibility.Visible : Visibility.Collapsed
         };
-        ApplyFollowButtonStyle(followButton, _followedAuthors.Contains(content.Author.UrlToken));
+        ApplyFollowButtonStyle(followButton, _followedAuthors.Contains(content.Author.UrlToken), displayAuthorName);
         Grid.SetColumn(followButton, 1);
         authorBar.Children.Add(followButton);
         bodyStack.Children.Add(authorBar);
@@ -630,11 +641,13 @@ public sealed partial class ReaderPage : Page
         bodyStack.Children.Add(topMetaText);
 
         // Crisp hairline divider
-        bodyStack.Children.Add(new Border
+        var divider = new Border
         {
             Height = 1,
             Background = ResourceBrush("DividerStrokeColorDefaultBrush")
-        });
+        };
+        AutomationProperties.SetAccessibilityView(divider, AccessibilityView.Raw);
+        bodyStack.Children.Add(divider);
 
         // Native body document (with interactive segment highlights & 划线评论 pills)
         var documentHost = new StackPanel { Spacing = 16 };
@@ -744,6 +757,7 @@ public sealed partial class ReaderPage : Page
         DockAuthorAvatar.DisplayName = name;
         DockAuthorAvatar.ProfilePicture = _activeEntry.AuthorAvatarImage;
         ToolTipService.SetToolTip(DockAuthorButton, name);
+        AutomationProperties.SetName(DockAuthorButton, $"查看当前回答作者 {name}");
     }
 
     private void UpdateSideAuthorCard(StreamCardEntry? entry, bool animate)
@@ -766,7 +780,8 @@ public sealed partial class ReaderPage : Page
         var hasToken = !string.IsNullOrWhiteSpace(author.UrlToken);
         SideAuthorFollowButton.IsEnabled = hasToken;
         SideAuthorProfileButton.IsEnabled = hasToken;
-        ApplyFollowButtonStyle(SideAuthorFollowButton, hasToken && _followedAuthors.Contains(author.UrlToken));
+        ApplyFollowButtonStyle(SideAuthorFollowButton, hasToken && _followedAuthors.Contains(author.UrlToken), displayName);
+        AutomationProperties.SetName(SideAuthorProfileButton, $"查看 {displayName} 的主页");
         ActiveAuthorCard.Visibility = _layoutTier == LayoutTier.WideThreeCol ? Visibility.Visible : Visibility.Collapsed;
 
         if (animate && ActiveAuthorCard.Visibility == Visibility.Visible)
@@ -1155,14 +1170,16 @@ public sealed partial class ReaderPage : Page
         var header = new Grid { ColumnSpacing = 12 };
         header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         header.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        var displayAuthorName = string.IsNullOrWhiteSpace(author.Name) ? "知乎用户" : author.Name;
         var pic = new PersonPicture
         {
             Width = 48,
             Height = 48,
-            DisplayName = string.IsNullOrWhiteSpace(author.Name) ? "知乎用户" : author.Name,
+            DisplayName = displayAuthorName,
             ProfilePicture = entry.AuthorAvatarImage,
             VerticalAlignment = VerticalAlignment.Top
         };
+        AutomationProperties.SetAccessibilityView(pic, AccessibilityView.Raw);
         header.Children.Add(pic);
         var meta = new StackPanel { Spacing = 3, VerticalAlignment = VerticalAlignment.Center };
         meta.Children.Add(new TextBlock
@@ -1211,11 +1228,11 @@ public sealed partial class ReaderPage : Page
             HorizontalAlignment = HorizontalAlignment.Stretch,
             IsEnabled = hasToken
         };
-        ApplyFollowButtonStyle(flyoutFollow, _followedAuthors.Contains(author.UrlToken));
+        ApplyFollowButtonStyle(flyoutFollow, _followedAuthors.Contains(author.UrlToken), displayAuthorName);
         flyoutFollow.Click += async (_, _) =>
         {
             await ToggleFollowAuthorAsync(author.UrlToken);
-            ApplyFollowButtonStyle(flyoutFollow, _followedAuthors.Contains(author.UrlToken));
+            ApplyFollowButtonStyle(flyoutFollow, _followedAuthors.Contains(author.UrlToken), displayAuthorName);
         };
         actionRow.Children.Add(flyoutFollow);
 
@@ -1227,6 +1244,7 @@ public sealed partial class ReaderPage : Page
             CornerRadius = new CornerRadius(4),
             IsEnabled = hasToken
         };
+        AutomationProperties.SetName(openProfile, $"查看 {displayAuthorName} 的主页");
         openProfile.Click += async (_, _) =>
         {
             _openAuthorFlyout?.Hide();
@@ -1289,6 +1307,7 @@ public sealed partial class ReaderPage : Page
 
         var count = Math.Max(_answersTotalCount, _streamEntries.Count);
         AllAnswersLabel.Text = count > 0 ? $"全部 {count:N0} 个回答" : "全部回答";
+        AutomationProperties.SetName(AllAnswersButton, count > 0 ? $"查看全部 {count:N0} 个回答" : "查看全部回答");
         if (HasQuestionContext)
             StreamHeaderTitle.Text = count > 0 ? $"全部回答 ({count:N0})" : "全部回答";
 
@@ -1314,6 +1333,7 @@ public sealed partial class ReaderPage : Page
         QuestionDetailClip.MaxHeight = _questionDetailExpanded ? double.PositiveInfinity : 160;
         QuestionDetailToggleLabel.Text = _questionDetailExpanded ? "收起" : "展开全部";
         QuestionDetailToggleIcon.Symbol = _questionDetailExpanded ? FluentSymbol.ChevronUp : FluentSymbol.ChevronDown;
+        AutomationProperties.SetName(QuestionDetailToggleButton, _questionDetailExpanded ? "收起问题描述" : "展开问题描述");
         var isTall = QuestionDetailHost.ActualHeight > 164;
         QuestionDetailToggleButton.Visibility = isTall || _questionDetailExpanded ? Visibility.Visible : Visibility.Collapsed;
     }
@@ -1376,6 +1396,7 @@ public sealed partial class ReaderPage : Page
             : TryResourceStyle("AccentButtonStyle");
         FollowQuestionButton.Padding = new Thickness(10, 7, 10, 7);
         FollowQuestionButton.CornerRadius = new CornerRadius(4);
+        AutomationProperties.SetName(FollowQuestionButton, _isFollowingQuestion ? "已关注问题" : "关注问题");
 
         GoodQuestionLabel.Text = _isGoodQuestion ? "已赞" : "好问题";
         GoodQuestionIcon.IconVariant = _isGoodQuestion ? FluentIconVariant.Filled : FluentIconVariant.Regular;
@@ -1384,12 +1405,14 @@ public sealed partial class ReaderPage : Page
             : ResourceBrush("TextFillColorSecondaryBrush");
         GoodQuestionIcon.Foreground = goodFg;
         GoodQuestionLabel.Foreground = goodFg;
+        AutomationProperties.SetName(GoodQuestionButton, _isGoodQuestion ? "已赞好问题" : "标记为好问题");
 
         var commentCount = _questionDetail?.CommentCount ?? 0;
         QuestionCommentsLabel.Text = commentCount > 0 ? $"评论 {FormatCompactCount(commentCount)}" : "评论";
+        AutomationProperties.SetName(QuestionCommentsButton, commentCount > 0 ? $"问题评论，{commentCount:N0} 条评论" : "问题评论");
     }
 
-    private void ApplyFollowButtonStyle(Button button, bool isFollowing)
+    private void ApplyFollowButtonStyle(Button button, bool isFollowing, string? authorName = null)
     {
         button.Content = isFollowing ? "已关注" : "+ 关注";
         button.Style = isFollowing
@@ -1397,6 +1420,10 @@ public sealed partial class ReaderPage : Page
             : TryResourceStyle("AccentButtonStyle");
         button.Padding = new Thickness(12, 6, 12, 6);
         button.CornerRadius = new CornerRadius(4);
+        var accessible = isFollowing
+            ? (string.IsNullOrWhiteSpace(authorName) ? "已关注" : $"已关注 {authorName}")
+            : (string.IsNullOrWhiteSpace(authorName) ? "关注作者" : $"关注作者 {authorName}");
+        AutomationProperties.SetName(button, accessible);
     }
 
     private void UpdateDockState()
@@ -1421,10 +1448,14 @@ public sealed partial class ReaderPage : Page
         DockUpvoteIcon.Foreground = isUp ? accent : secondary;
         DockUpvoteText.Text = article.VoteupCount > 0 ? FormatCompactCount(article.VoteupCount) : "赞同";
         DockUpvoteText.Foreground = isUp ? accent : secondary;
+        AutomationProperties.SetName(
+            DockUpvoteButton,
+            isUp ? $"已赞同，{article.VoteupCount:N0} 赞同" : $"赞同，{article.VoteupCount:N0} 赞同");
 
         DockDownvoteButton.Background = isDown ? pillBg : transparentBg;
         DockDownvoteIcon.IconVariant = isDown ? FluentIconVariant.Filled : FluentIconVariant.Regular;
         DockDownvoteIcon.Foreground = isDown ? accent : secondary;
+        AutomationProperties.SetName(DockDownvoteButton, isDown ? "已反对" : "反对");
 
         var inlineCommentsActive = InlineCommentsHost.Visibility == Visibility.Visible && !_inlineCommentsShowingQuestion;
         DockCommentsButton.Background = inlineCommentsActive ? pillBg : transparentBg;
@@ -1432,6 +1463,9 @@ public sealed partial class ReaderPage : Page
         DockCommentsIcon.Foreground = inlineCommentsActive ? accent : secondary;
         DockCommentsText.Text = article.CommentCount > 0 ? FormatCompactCount(article.CommentCount) : "评论";
         DockCommentsText.Foreground = inlineCommentsActive ? accent : secondary;
+        AutomationProperties.SetName(
+            DockCommentsButton,
+            inlineCommentsActive ? $"收起评论，{article.CommentCount:N0} 条评论" : $"评论，{article.CommentCount:N0} 条评论");
 
         DockHeartButton.Visibility = isAnswer ? Visibility.Visible : Visibility.Collapsed;
         DockHeartButton.IsEnabled = isAnswer;
@@ -1440,6 +1474,7 @@ public sealed partial class ReaderPage : Page
         DockHeartIcon.Foreground = isThanked ? heartFg : secondary;
         DockHeartText.Text = isThanked ? "已喜欢" : "喜欢";
         DockHeartText.Foreground = isThanked ? heartFg : secondary;
+        AutomationProperties.SetName(DockHeartButton, isThanked ? "已喜欢" : "喜欢");
 
         var saved = _bookmarks.Contains(ToBookmarkItem(article));
         DockBookmarkButton.Background = saved ? pillBg : transparentBg;
@@ -1447,6 +1482,7 @@ public sealed partial class ReaderPage : Page
         DockBookmarkIcon.Foreground = saved ? accent : secondary;
         DockBookmarkText.Text = saved ? "已藏" : "收藏";
         DockBookmarkText.Foreground = saved ? accent : secondary;
+        AutomationProperties.SetName(DockBookmarkButton, saved ? "已收藏" : "收藏");
     }
 
     private MenuFlyout BuildCardContextFlyout(StreamCardEntry entry)
@@ -1557,6 +1593,13 @@ public sealed partial class ReaderPage : Page
             entry.Content = article with { UserVote = vote, VoteupCount = newCount };
             entry.TopMetaText.Text = BuildTopVoteMetaText(entry.Content);
             entry.TopMetaText.Visibility = string.IsNullOrWhiteSpace(entry.TopMetaText.Text) ? Visibility.Collapsed : Visibility.Visible;
+            var voteStatus = vote switch
+            {
+                ZhihuVoteType.Up => "已赞同",
+                ZhihuVoteType.Down => "已反对",
+                _ => article.UserVote == ZhihuVoteType.Up ? "已取消赞同" : "已取消反对"
+            };
+            AccessibilityAnnouncer.Announce(DockUpvoteButton, voteStatus, "ZhihuFluent.Vote");
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested) { }
         catch (Exception ex) { if (!token.IsCancellationRequested) ShowError("投票失败", ex); }
@@ -1580,6 +1623,7 @@ public sealed partial class ReaderPage : Page
             if (!await _client.Content.ThankAnswerAsync(article.Id, nextThank, token))
                 throw new InvalidOperationException("知乎未接受本次喜欢操作，请稍后重试。");
             entry.Content = article with { IsThanked = nextThank };
+            AccessibilityAnnouncer.Announce(DockHeartButton, nextThank ? "已喜欢" : "已取消喜欢", "ZhihuFluent.Like");
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested) { }
         catch (Exception ex) { if (!token.IsCancellationRequested) ShowError("喜欢操作失败", ex); }
@@ -1606,9 +1650,10 @@ public sealed partial class ReaderPage : Page
             token.ThrowIfCancellationRequested();
             if (follow) _followedAuthors.Add(urlToken);
             else _followedAuthors.Remove(urlToken);
-            foreach (var e in matchingEntries) ApplyFollowButtonStyle(e.FollowButton, follow);
+            foreach (var e in matchingEntries) ApplyFollowButtonStyle(e.FollowButton, follow, e.Content.Author.Name);
             if (_activeEntry is not null && string.Equals(_activeEntry.Content.Author.UrlToken, urlToken, StringComparison.Ordinal))
-                ApplyFollowButtonStyle(SideAuthorFollowButton, follow);
+                ApplyFollowButtonStyle(SideAuthorFollowButton, follow, _activeEntry.Content.Author.Name);
+            AccessibilityAnnouncer.Announce(ReaderRoot, follow ? "已关注作者" : "已取消关注作者", "ZhihuFluent.FollowAuthor");
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested) { }
         catch (Exception ex) { if (!token.IsCancellationRequested) ShowError("关注操作失败", ex); }
@@ -1794,6 +1839,11 @@ public sealed partial class ReaderPage : Page
         _inlineCommentsCollapsed = true;
         CancelInlineCommentsSync();
         UpdateResponsiveLayout();
+        AccessibilityAnnouncer.Announce(ReaderRoot, "已收起右侧评论栏", "ZhihuFluent.CommentsClose");
+        if (ToggleCommentsSidebarButton.Visibility == Visibility.Visible)
+            ToggleCommentsSidebarButton.Focus(FocusState.Programmatic);
+        else if (DockCommentsButton.Visibility == Visibility.Visible)
+            DockCommentsButton.Focus(FocusState.Programmatic);
     }
 
     private void UpdateInlineCommentsToggleState()
@@ -1806,6 +1856,7 @@ public sealed partial class ReaderPage : Page
         ToggleCommentsSidebarIcon.Foreground = brush;
         ToggleCommentsSidebarLabel.Foreground = brush;
         ToolTipService.SetToolTip(ToggleCommentsSidebarButton, open ? "收起右侧评论栏" : "展开右侧评论栏");
+        AutomationProperties.SetName(ToggleCommentsSidebarButton, open ? "收起右侧评论栏" : "展开右侧评论栏");
     }
 
     private async Task ReturnToAllCommentsAsync(ReaderContent content)
@@ -1873,11 +1924,11 @@ public sealed partial class ReaderPage : Page
         }
     }
 
-    private void OpenCommentsOverlayChrome()
+    private void OpenCommentsOverlayChrome(Control? trigger = null)
     {
         if (CommentsOverlay.Visibility == Visibility.Visible)
             return;
-        _commentsPreviousFocus = FocusManager.GetFocusedElement(XamlRoot) as Control;
+        _commentsPreviousFocus = trigger ?? FocusManager.GetFocusedElement(XamlRoot) as Control;
         UpdateCommentsSheetLayout();
         CommentsOverlay.Visibility = Visibility.Visible;
         ReaderScroll.IsHitTestVisible = false;
@@ -1885,13 +1936,14 @@ public sealed partial class ReaderPage : Page
         InlineCommentsHost.IsHitTestVisible = false;
         FloatingDock.IsHitTestVisible = false;
         AnimateCommentsOpen();
+        AccessibilityAnnouncer.Announce(CommentsSheetHost, "已打开评论窗口", "ZhihuFluent.CommentsOpen");
         DispatcherQueue.TryEnqueue(() =>
         {
             if (CommentsOverlay.Visibility == Visibility.Visible) CommentsPane.FocusCloseButton();
         });
     }
 
-    private async Task ShowCommentsOverlayAsync(ZhihuContentKind kind, string targetId, int commentCount, string? subtitle = null)
+    private async Task ShowCommentsOverlayAsync(ZhihuContentKind kind, string targetId, int commentCount, string? subtitle = null, Control? trigger = null)
     {
         if (string.IsNullOrWhiteSpace(targetId)) return;
         if (CommentsOverlay.Visibility == Visibility.Visible && CommentsPane.IsDisplayingTarget(kind, targetId))
@@ -1899,7 +1951,7 @@ public sealed partial class ReaderPage : Page
             CloseComments();
             return;
         }
-        OpenCommentsOverlayChrome();
+        OpenCommentsOverlayChrome(trigger);
         CommentsPane.SetContextSubtitle(subtitle);
         await CommentsPane.LoadAsync(kind, targetId, commentCount);
     }
@@ -1966,7 +2018,11 @@ public sealed partial class ReaderPage : Page
         LeftSidebarScroll.IsHitTestVisible = true;
         InlineCommentsHost.IsHitTestVisible = true;
         FloatingDock.IsHitTestVisible = true;
-        if (wasOpen && _loaded) _commentsPreviousFocus?.Focus(FocusState.Programmatic);
+        if (wasOpen && _loaded)
+        {
+            _commentsPreviousFocus?.Focus(FocusState.Programmatic);
+            AccessibilityAnnouncer.Announce(ReaderRoot, "已关闭评论窗口", "ZhihuFluent.CommentsClose");
+        }
         _commentsPreviousFocus = null;
     }
 
@@ -2105,6 +2161,7 @@ public sealed partial class ReaderPage : Page
                 throw new InvalidOperationException("知乎未接受关注问题操作，请稍后重试。");
             _isFollowingQuestion = next;
             UpdateQuestionActionButtons();
+            AccessibilityAnnouncer.Announce(FollowQuestionButton, next ? "已关注问题" : "已取消关注问题", "ZhihuFluent.FollowQuestion");
         }
         catch (Exception ex) { ShowError("关注问题失败", ex); }
         finally { FollowQuestionButton.IsEnabled = true; }
@@ -2121,6 +2178,7 @@ public sealed partial class ReaderPage : Page
                 throw new InvalidOperationException("知乎未接受好问题操作，请稍后重试。");
             _isGoodQuestion = next;
             UpdateQuestionActionButtons();
+            AccessibilityAnnouncer.Announce(GoodQuestionButton, next ? "已标记为好问题" : "已取消好问题", "ZhihuFluent.GoodQuestion");
         }
         catch (Exception ex) { ShowError("操作失败", ex); }
         finally { GoodQuestionButton.IsEnabled = true; }
@@ -2135,7 +2193,7 @@ public sealed partial class ReaderPage : Page
             return;
         }
         var count = _questionDetail?.CommentCount ?? 0;
-        await ShowCommentsOverlayAsync(ZhihuContentKind.Question, _questionId, count, "问题评论");
+        await ShowCommentsOverlayAsync(ZhihuContentKind.Question, _questionId, count, "问题评论", QuestionCommentsButton);
     }
 
     private async void ToggleCommentsSidebar_Click(object sender, RoutedEventArgs args)
@@ -2285,7 +2343,7 @@ public sealed partial class ReaderPage : Page
             return;
         }
 
-        await ShowCommentsOverlayAsync(article.Kind, article.Id, article.CommentCount, BuildContentCommentsSubtitle(article));
+        await ShowCommentsOverlayAsync(article.Kind, article.Id, article.CommentCount, BuildContentCommentsSubtitle(article), DockCommentsButton);
     }
 
     private void Bookmark_Click(object sender, RoutedEventArgs args)
@@ -2322,6 +2380,7 @@ public sealed partial class ReaderPage : Page
         ReaderNotice.Message = message;
         ReaderNotice.IsOpen = true;
         ReaderNoticeHost.Visibility = Visibility.Visible;
+        AccessibilityAnnouncer.Announce(ReaderNotice, $"{title}：{message}", "ZhihuFluent.ReaderError");
     }
 
     private void HideNotice()

@@ -1,11 +1,13 @@
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
+using Microsoft.UI.Xaml.Automation.Peers;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Shapes;
 using ZhihuFluent.App.Rendering;
+using ZhihuFluent.App.Services;
 using ZhihuKernel.Abstractions;
 using ZhihuKernel.Abstractions.Models;
 using ZhihuKernel.Abstractions.Services;
@@ -88,6 +90,13 @@ public sealed partial class NotificationsPage : Page
             SummarySubtitle.Text = _ids.Count == 0
                 ? "来自知乎的互动、赞同与系统通知"
                 : _unreadCount > 0 ? $"当前已加载 {_ids.Count} 条消息，{_unreadCount} 条未读" : $"当前已加载 {_ids.Count} 条消息，全部已读";
+            if (reset)
+            {
+                AccessibilityAnnouncer.Announce(
+                    SummarySubtitle,
+                    _ids.Count == 0 ? "暂时没有新消息" : SummarySubtitle.Text,
+                    "ZhihuFluent.NotificationsLoaded");
+            }
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested) { }
         catch (ZhihuApiException ex) when (ex.Kind is ZhihuErrorKind.Unauthorized or ZhihuErrorKind.RiskControlChallenge)
@@ -136,20 +145,23 @@ public sealed partial class NotificationsPage : Page
         };
         if (!notification.IsRead)
         {
-            leftMeta.Children.Add(new Ellipse
+            var unreadDot = new Ellipse
             {
                 Width = 8,
                 Height = 8,
                 Fill = (Brush)Application.Current.Resources["AccentFillColorDefaultBrush"],
                 VerticalAlignment = VerticalAlignment.Center
-            });
+            };
+            AutomationProperties.SetAccessibilityView(unreadDot, AccessibilityView.Raw);
+            leftMeta.Children.Add(unreadDot);
         }
+        var categoryText = FormatCategory(notification.Type, notification.TargetKind);
         leftMeta.Children.Add(new Border
         {
             Style = (Style)Application.Current.Resources["FeedTagStyle"],
             Child = new TextBlock
             {
-                Text = FormatCategory(notification.Type, notification.TargetKind),
+                Text = categoryText,
                 FontSize = 11,
                 Foreground = (Brush)Application.Current.Resources["TextFillColorSecondaryBrush"]
             }
@@ -158,9 +170,10 @@ public sealed partial class NotificationsPage : Page
 
         var localTime = notification.CreatedTime.ToLocalTime();
         var timeFormat = localTime.Year == DateTimeOffset.Now.Year ? "MM-dd HH:mm" : "yyyy-MM-dd HH:mm";
+        var timeText = localTime > DateTimeOffset.UnixEpoch ? localTime.ToString(timeFormat) : "";
         var timestamp = new TextBlock
         {
-            Text = localTime > DateTimeOffset.UnixEpoch ? localTime.ToString(timeFormat) : "",
+            Text = timeText,
             Style = (Style)Application.Current.Resources["FeedMetadataTextStyle"],
             VerticalAlignment = VerticalAlignment.Center
         };
@@ -170,13 +183,15 @@ public sealed partial class NotificationsPage : Page
 
         if (!string.IsNullOrWhiteSpace(notification.Title))
         {
-            body.Children.Add(new TextBlock
+            var titleBlock = new TextBlock
             {
                 Text = notification.Title,
                 Style = (Style)Application.Current.Resources["BodyStrongTextBlockStyle"],
                 FontSize = 15,
                 TextWrapping = TextWrapping.Wrap
-            });
+            };
+            AutomationProperties.SetHeadingLevel(titleBlock, AutomationHeadingLevel.Level3);
+            body.Children.Add(titleBlock);
         }
 
         var richSource = !string.IsNullOrWhiteSpace(notification.RawHtml)
@@ -189,18 +204,10 @@ public sealed partial class NotificationsPage : Page
                 body.Children.Add(_renderer.RenderCompact(document, fontSize: 14));
         }
 
-        var card = new Border
-        {
-            Style = (Style)Application.Current.Resources["FluentCardStyle"],
-            CornerRadius = new CornerRadius(10),
-            Padding = new Thickness(20, 16, 20, 16),
-            Child = body
-        };
-        AutomationProperties.SetName(card, string.IsNullOrWhiteSpace(notification.Title) ? notification.Summary : notification.Title);
-
+        MenuFlyout? flyout = null;
         if (!string.IsNullOrWhiteSpace(webUrl))
         {
-            var flyout = new MenuFlyout();
+            flyout = new MenuFlyout();
             var openInBrowser = new MenuFlyoutItem
             {
                 Text = "在浏览器中打开",
@@ -215,27 +222,53 @@ public sealed partial class NotificationsPage : Page
             copyLink.Click += (_, _) => NativeZhihuDocumentRenderer.CopyToClipboard(webUrl);
             flyout.Items.Add(openInBrowser);
             flyout.Items.Add(copyLink);
-            card.ContextFlyout = flyout;
         }
+
+        var openButton = new Button
+        {
+            Content = body,
+            Style = (Style)Application.Current.Resources["FluentSubtleButtonStyle"],
+            IsTabStop = true,
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            HorizontalContentAlignment = HorizontalAlignment.Stretch,
+            Padding = new Thickness(20, 16, 20, 16),
+            CornerRadius = new CornerRadius(10),
+            ContextFlyout = flyout
+        };
+        var readLabel = notification.IsRead ? "已读" : "未读";
+        var primaryLabel = string.IsNullOrWhiteSpace(notification.Title) ? notification.Summary : notification.Title;
+        var accessibleName = string.IsNullOrWhiteSpace(timeText)
+            ? $"{readLabel}，{categoryText}：{primaryLabel}"
+            : $"{readLabel}，{categoryText}：{primaryLabel}，{timeText}";
+        AutomationProperties.SetName(openButton, accessibleName);
+        openButton.Click += async (_, _) => await OpenNotificationAsync(notification, webUrl);
+
+        var card = new Border
+        {
+            Style = (Style)Application.Current.Resources["FluentCardStyle"],
+            CornerRadius = new CornerRadius(10),
+            Padding = new Thickness(0),
+            Child = openButton
+        };
 
         card.PointerEntered += (_, _) =>
             card.Background = (Brush)Application.Current.Resources["ZhihuCardHoverBrush"];
         card.PointerExited += (_, _) =>
             card.Background = (Brush)Application.Current.Resources["CardBackgroundFillColorDefaultBrush"];
-        card.Tapped += async (_, args) =>
-        {
-            if (args.Handled) return;
-            try
-            {
-                if (notification.TargetId is { Length: > 0 } id)
-                    App.Current.MainWindow?.OpenTarget(notification.TargetKind, id);
-                else if (!string.IsNullOrWhiteSpace(webUrl))
-                    await NativeZhihuDocumentRenderer.OpenExternalAsync(webUrl);
-            }
-            catch (Exception ex) { ShowError(ex.Message); }
-        };
 
         return card;
+    }
+
+    private async Task OpenNotificationAsync(ZhihuNotificationItem notification, string? webUrl)
+    {
+        try
+        {
+            if (notification.TargetId is { Length: > 0 } id)
+                App.Current.MainWindow?.OpenTarget(notification.TargetKind, id);
+            else if (!string.IsNullOrWhiteSpace(webUrl))
+                await ZhihuLinkRouter.OpenUrlAsync(webUrl);
+        }
+        catch (Exception ex) { ShowError(ex.Message); }
     }
 
     private static string FormatCategory(string? type, ZhihuContentKind targetKind)
@@ -312,5 +345,6 @@ public sealed partial class NotificationsPage : Page
         Notice.Message = message;
         Notice.Visibility = Visibility.Visible;
         Notice.IsOpen = true;
+        AccessibilityAnnouncer.Announce(Notice, $"消息加载失败：{message}", "ZhihuFluent.NotificationsError");
     }
 }

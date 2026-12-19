@@ -1,6 +1,7 @@
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
+using Microsoft.UI.Xaml.Automation.Peers;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
@@ -209,6 +210,10 @@ public sealed partial class QuestionPage : Page
             var page = await answersTask;
             AppendAnswers(page, token);
             QuestionHeaderCard.ContextFlyout = BuildQuestionHeaderFlyout();
+            AccessibilityAnnouncer.Announce(
+                QuestionTitleText,
+                $"已加载问题：{QuestionTitleText.Text}，共 {_answers.Count} 条回答",
+                "ZhihuFluent.QuestionLoaded");
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested) { }
         catch (Exception ex)
@@ -394,6 +399,7 @@ public sealed partial class QuestionPage : Page
             ToggleDetailButton.Visibility = Visibility.Visible;
             ToggleDetailText.Text = _detailExpanded ? "收起问题描述" : "展开问题描述";
             ToggleDetailIcon.Symbol = _detailExpanded ? FluentSymbol.ChevronUp : FluentSymbol.ChevronDown;
+            AutomationProperties.SetName(ToggleDetailButton, _detailExpanded ? "收起问题描述" : "展开问题描述");
         }
         else
         {
@@ -428,15 +434,18 @@ public sealed partial class QuestionPage : Page
         FollowQuestionButton.Style = _isFollowingQuestion ? null : ResourceStyle("ZhihuVoteButtonStyle");
         FollowQuestionButton.Padding = new Thickness(12, 6, 12, 6);
         FollowQuestionButton.CornerRadius = new CornerRadius(6);
+        AutomationProperties.SetName(FollowQuestionButton, _isFollowingQuestion ? "已关注问题" : "关注问题");
 
         GoodQuestionLabel.Text = _isGoodQuestion ? "已赞好问题" : "好问题";
         GoodQuestionIcon.IconVariant = _isGoodQuestion ? FluentIconVariant.Filled : FluentIconVariant.Regular;
         GoodQuestionButton.Style = _isGoodQuestion ? ResourceStyle("ZhihuVoteButtonStyle") : null;
         GoodQuestionButton.Padding = new Thickness(11, 6, 11, 6);
         GoodQuestionButton.CornerRadius = new CornerRadius(6);
+        AutomationProperties.SetName(GoodQuestionButton, _isGoodQuestion ? "已赞好问题" : "标记为好问题");
 
         var cCount = _detail?.CommentCount ?? 0;
         QuestionCommentsLabel.Text = cCount > 0 ? $"评论 {FormatCount(cCount)}" : "评论";
+        AutomationProperties.SetName(QuestionCommentsButton, cCount > 0 ? $"问题评论，{cCount:N0} 条评论" : "问题评论");
     }
 
     private Border BuildAnswerCard(ZhihuAnswerDetail answer, int index, CancellationToken token)
@@ -457,6 +466,7 @@ public sealed partial class QuestionPage : Page
             DisplayName = answer.Author.Name,
             VerticalAlignment = VerticalAlignment.Center
         };
+        AutomationProperties.SetAccessibilityView(avatar, AccessibilityView.Raw);
         _ = LoadAvatarAsync(avatar, answer.Author.AvatarUrl, token);
         authorRow.Children.Add(avatar);
 
@@ -471,6 +481,7 @@ public sealed partial class QuestionPage : Page
             MaxLines = 1,
             TextTrimming = TextTrimming.CharacterEllipsis
         };
+        AutomationProperties.SetHeadingLevel(authorNameBlock, AutomationHeadingLevel.Level3);
         authorMeta.Children.Add(authorNameBlock);
         if (!string.IsNullOrWhiteSpace(answer.Author.Headline))
         {
@@ -525,7 +536,6 @@ public sealed partial class QuestionPage : Page
             IsTapEnabled = true,
             HorizontalAlignment = HorizontalAlignment.Stretch
         };
-        AutomationProperties.SetName(openArea, $"阅读 {answer.Author.Name} 的回答");
         openArea.Tapped += (_, args) =>
         {
             args.Handled = true;
@@ -550,27 +560,33 @@ public sealed partial class QuestionPage : Page
         var voteFg = answer.UserVote == ZhihuVoteType.Up
             ? new SolidColorBrush(Microsoft.UI.Colors.White)
             : ResourceBrush("ZhihuVotePillForegroundBrush");
-        voteInner.Children.Add(new FluentSymbolIcon
+        var voteIcon = new FluentSymbolIcon
         {
             Symbol = FluentSymbol.CaretUp,
             IconVariant = FluentIconVariant.Filled,
             FontSize = 14,
             Foreground = voteFg,
             VerticalAlignment = VerticalAlignment.Center
-        });
-        voteInner.Children.Add(new TextBlock
+        };
+        AutomationProperties.SetAccessibilityView(voteIcon, AccessibilityView.Raw);
+        voteInner.Children.Add(voteIcon);
+        var voteCountText = FormatCount(answer.VoteupCount);
+        var voteText = new TextBlock
         {
-            Text = $"赞同 {FormatCount(answer.VoteupCount)}",
+            Text = $"赞同 {voteCountText}",
             FontSize = 13,
             FontWeight = FontWeights.SemiBold,
             Foreground = voteFg,
             VerticalAlignment = VerticalAlignment.Center
-        });
+        };
+        AutomationProperties.SetName(voteText, answer.UserVote == ZhihuVoteType.Up ? $"已赞同，{voteCountText} 赞同" : $"赞同，{voteCountText} 赞同");
+        voteInner.Children.Add(voteText);
         votePill.Child = voteInner;
         actions.Children.Add(votePill);
 
-        var commentsButton = CreateActionButton(FluentSymbol.Comment, $"{FormatCount(answer.CommentCount)} 条评论", "查看评论");
-        commentsButton.Click += async (_, _) => await ShowCommentsAsync(ZhihuContentKind.Answer, answer.Id, answer.CommentCount);
+        var commentsCountText = FormatCount(answer.CommentCount);
+        var commentsButton = CreateActionButton(FluentSymbol.Comment, $"{commentsCountText} 条评论", $"评论，{commentsCountText} 条评论");
+        commentsButton.Click += async (_, _) => await ShowCommentsAsync(ZhihuContentKind.Answer, answer.Id, answer.CommentCount, commentsButton);
         actions.Children.Add(commentsButton);
 
         footer.Children.Add(actions);
@@ -584,8 +600,11 @@ public sealed partial class QuestionPage : Page
         };
         var readMoreRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 2 };
         readMoreRow.Children.Add(new TextBlock { Text = "阅读全文", FontSize = 13, FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center });
-        readMoreRow.Children.Add(new FluentSymbolIcon { Symbol = FluentSymbol.ChevronRight, FontSize = 13, VerticalAlignment = VerticalAlignment.Center });
+        var readMoreChevron = new FluentSymbolIcon { Symbol = FluentSymbol.ChevronRight, FontSize = 13, VerticalAlignment = VerticalAlignment.Center };
+        AutomationProperties.SetAccessibilityView(readMoreChevron, AccessibilityView.Raw);
+        readMoreRow.Children.Add(readMoreChevron);
         readMore.Content = readMoreRow;
+        AutomationProperties.SetName(readMore, $"阅读 {answer.Author.Name} 的回答全文");
         readMore.Click += (_, _) => OpenAnswer(answer, index);
         Grid.SetColumn(readMore, 1);
         footer.Children.Add(readMore);
@@ -713,13 +732,14 @@ public sealed partial class QuestionPage : Page
             index));
     }
 
-    private async Task ShowCommentsAsync(ZhihuContentKind kind, string targetId, int commentCount)
+    private async Task ShowCommentsAsync(ZhihuContentKind kind, string targetId, int commentCount, Control? trigger = null)
     {
-        _commentsPreviousFocus = FocusManager.GetFocusedElement(XamlRoot) as Control;
+        _commentsPreviousFocus = trigger ?? FocusManager.GetFocusedElement(XamlRoot) as Control;
         UpdateCommentsSheetLayout();
         CommentsOverlay.Visibility = Visibility.Visible;
         QuestionScroll.IsHitTestVisible = false;
         AnimateCommentsOpen();
+        AccessibilityAnnouncer.Announce(CommentsSheetHost, "已打开评论窗口", "ZhihuFluent.CommentsOpen");
         DispatcherQueue.TryEnqueue(() =>
         {
             if (CommentsOverlay.Visibility == Visibility.Visible) CommentsPane.FocusCloseButton();
@@ -786,14 +806,20 @@ public sealed partial class QuestionPage : Page
         CommentsSheetTranslation.Y = 0;
         CommentsSheetHost.Opacity = 1;
         QuestionScroll.IsHitTestVisible = true;
-        if (wasOpen && IsLoaded) _commentsPreviousFocus?.Focus(FocusState.Programmatic);
+        if (wasOpen && IsLoaded)
+        {
+            _commentsPreviousFocus?.Focus(FocusState.Programmatic);
+            AccessibilityAnnouncer.Announce(QuestionRoot, "已关闭评论窗口", "ZhihuFluent.CommentsClose");
+        }
         _commentsPreviousFocus = null;
     }
 
     private static Button CreateActionButton(FluentSymbol symbol, string label, string accessibleName)
     {
         var content = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
-        content.Children.Add(new FluentSymbolIcon { Symbol = symbol, FontSize = 15, VerticalAlignment = VerticalAlignment.Center });
+        var icon = new FluentSymbolIcon { Symbol = symbol, FontSize = 15, VerticalAlignment = VerticalAlignment.Center };
+        AutomationProperties.SetAccessibilityView(icon, AccessibilityView.Raw);
+        content.Children.Add(icon);
         content.Children.Add(new TextBlock { Text = label, VerticalAlignment = VerticalAlignment.Center });
         var button = new Button { Content = content, Style = ResourceStyle("FeedActionButtonStyle") };
         AutomationProperties.SetName(button, accessibleName);
@@ -850,6 +876,7 @@ public sealed partial class QuestionPage : Page
                 throw new InvalidOperationException("知乎未接受关注问题操作，请稍后重试。");
             _isFollowingQuestion = next;
             UpdateQuestionActionButtons();
+            AccessibilityAnnouncer.Announce(FollowQuestionButton, next ? "已关注问题" : "已取消关注问题", "ZhihuFluent.FollowQuestion");
         }
         catch (Exception ex) { ShowError("关注问题失败", ex); }
         finally { FollowQuestionButton.IsEnabled = true; }
@@ -866,6 +893,7 @@ public sealed partial class QuestionPage : Page
                 throw new InvalidOperationException("知乎未接受好问题操作，请稍后重试。");
             _isGoodQuestion = next;
             UpdateQuestionActionButtons();
+            AccessibilityAnnouncer.Announce(GoodQuestionButton, next ? "已标记为好问题" : "已取消好问题", "ZhihuFluent.GoodQuestion");
         }
         catch (Exception ex) { ShowError("操作失败", ex); }
         finally { GoodQuestionButton.IsEnabled = true; }
@@ -874,7 +902,7 @@ public sealed partial class QuestionPage : Page
     private async void QuestionComments_Click(object sender, RoutedEventArgs args)
     {
         if (string.IsNullOrWhiteSpace(_request.QuestionId)) return;
-        await ShowCommentsAsync(ZhihuContentKind.Question, _request.QuestionId, _detail?.CommentCount ?? 0);
+        await ShowCommentsAsync(ZhihuContentKind.Question, _request.QuestionId, _detail?.CommentCount ?? 0, QuestionCommentsButton);
     }
 
     private void QuestionShare_Click(object sender, RoutedEventArgs args)
@@ -988,6 +1016,7 @@ public sealed partial class QuestionPage : Page
         QuestionNotice.Message = message;
         QuestionNotice.IsOpen = true;
         QuestionNoticeHost.Visibility = Visibility.Visible;
+        AccessibilityAnnouncer.Announce(QuestionNotice, $"{title}：{message}", "ZhihuFluent.QuestionError");
     }
 
     private void HideNotice()

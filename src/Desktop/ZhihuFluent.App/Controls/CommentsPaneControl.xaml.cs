@@ -1,9 +1,11 @@
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
+using Microsoft.UI.Xaml.Automation.Peers;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
 using ZhihuFluent.App.Rendering;
+using ZhihuFluent.App.Services;
 using ZhihuKernel.Abstractions.Models;
 using ZhihuKernel.Abstractions.Services;
 using FluentSymbol = FluentIcons.Common.Symbol;
@@ -200,12 +202,16 @@ public sealed partial class CommentsPaneControl : UserControl
                 if (_ids.Add(comment.Id))
                 {
                     if (CommentItems.Children.Count > 0)
-                        CommentItems.Children.Add(new Border
+                    {
+                        var divider = new Border
                         {
                             Height = 1,
                             Background = ResourceBrush("DividerStrokeColorDefaultBrush"),
                             Opacity = 0.65
-                        });
+                        };
+                        AutomationProperties.SetAccessibilityView(divider, AccessibilityView.Raw);
+                        CommentItems.Children.Add(divider);
+                    }
                     CommentItems.Children.Add(RenderComment(comment, isChild: false, token));
                 }
             }
@@ -215,6 +221,13 @@ public sealed partial class CommentsPaneControl : UserControl
             UpdateCountLabel();
             CommentsEndCaption.Visibility = _isEnd && _ids.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
             EmptyText.Visibility = _ids.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+            if (initial)
+            {
+                AccessibilityAnnouncer.Announce(
+                    this,
+                    _ids.Count == 0 ? EmptyText.Text : $"已加载 {_ids.Count} 条评论",
+                    "ZhihuFluent.CommentsLoaded");
+            }
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested) { }
         catch (Exception ex)
@@ -254,6 +267,7 @@ public sealed partial class CommentsPaneControl : UserControl
             VerticalAlignment = VerticalAlignment.Top,
             Margin = new Thickness(0, 2, 0, 0)
         };
+        AutomationProperties.SetAccessibilityView(avatar, AccessibilityView.Raw);
         _ = LoadAvatarAsync(avatar, comment.Author.AvatarUrl, token);
         row.Children.Add(avatar);
 
@@ -315,20 +329,24 @@ public sealed partial class CommentsPaneControl : UserControl
             });
         }
         var likeRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4, VerticalAlignment = VerticalAlignment.Center };
-        likeRow.Children.Add(new FluentSymbolIcon
+        var likeIcon = new FluentSymbolIcon
         {
             Symbol = FluentSymbol.ThumbLike,
             FontSize = 13,
             Foreground = ResourceBrush("TextFillColorTertiaryBrush"),
             VerticalAlignment = VerticalAlignment.Center
-        });
-        likeRow.Children.Add(new TextBlock
+        };
+        AutomationProperties.SetAccessibilityView(likeIcon, AccessibilityView.Raw);
+        likeRow.Children.Add(likeIcon);
+        var likeText = new TextBlock
         {
             Text = FormatCount(comment.LikeCount),
             FontSize = 12,
             Foreground = ResourceBrush("TextFillColorTertiaryBrush"),
             VerticalAlignment = VerticalAlignment.Center
-        });
+        };
+        AutomationProperties.SetName(likeText, $"{FormatCount(comment.LikeCount)} 赞");
+        likeRow.Children.Add(likeText);
         meta.Children.Add(likeRow);
         body.Children.Add(meta);
 
@@ -367,8 +385,11 @@ public sealed partial class CommentsPaneControl : UserControl
                     };
                     var expandRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4 };
                     expandRow.Children.Add(expandLabel);
-                    expandRow.Children.Add(new FluentSymbolIcon { Symbol = FluentSymbol.ChevronDown, FontSize = 12, VerticalAlignment = VerticalAlignment.Center });
+                    var expandChevron = new FluentSymbolIcon { Symbol = FluentSymbol.ChevronDown, FontSize = 12, VerticalAlignment = VerticalAlignment.Center };
+                    AutomationProperties.SetAccessibilityView(expandChevron, AccessibilityView.Raw);
+                    expandRow.Children.Add(expandChevron);
                     expandButton.Content = expandRow;
+                    AutomationProperties.SetName(expandButton, $"展开 {comment.Author.Name} 的全部 {childCount:N0} 条回复");
 
                     string? childNextUrl = null;
                     var childLoading = false;
@@ -378,27 +399,36 @@ public sealed partial class CommentsPaneControl : UserControl
                         childLoading = true;
                         expandButton.IsEnabled = false;
                         expandLabel.Text = "正在加载回复…";
+                        AutomationProperties.SetName(expandButton, "正在加载回复");
                         try
                         {
                             var childPage = await _comments.GetChildCommentsAsync(comment.Id, childNextUrl, limit: 20, cancellationToken: token);
                             token.ThrowIfCancellationRequested();
                             var insertIndex = repliesStack.Children.IndexOf(expandHost);
                             if (insertIndex < 0) insertIndex = repliesStack.Children.Count;
+                            var addedCount = 0;
                             foreach (var child in childPage.Items)
                             {
                                 if (childIds.Add(child.Id))
+                                {
                                     repliesStack.Children.Insert(insertIndex++, RenderComment(child, isChild: true, token));
+                                    addedCount++;
+                                }
                             }
                             childNextUrl = childPage.NextUrl;
                             var remaining = Math.Max(0, (childPage.TotalCount ?? childCount) - childIds.Count);
                             if (childPage.IsEnd || string.IsNullOrEmpty(childNextUrl) || childPage.Items.Count == 0)
                             {
                                 repliesStack.Children.Remove(expandHost);
+                                AccessibilityAnnouncer.Announce(this, $"已展开全部回复，新增 {addedCount} 条", "ZhihuFluent.RepliesLoaded");
                             }
                             else
                             {
-                                expandLabel.Text = remaining > 0 ? $"继续展开剩余 {remaining:N0} 条回复" : "加载更多回复";
+                                var nextLabel = remaining > 0 ? $"继续展开剩余 {remaining:N0} 条回复" : "加载更多回复";
+                                expandLabel.Text = nextLabel;
+                                AutomationProperties.SetName(expandButton, nextLabel);
                                 expandButton.IsEnabled = true;
+                                AccessibilityAnnouncer.Announce(this, $"已加载 {addedCount} 条回复", "ZhihuFluent.RepliesLoaded");
                             }
                         }
                         catch (OperationCanceledException) when (token.IsCancellationRequested) { }
@@ -407,6 +437,7 @@ public sealed partial class CommentsPaneControl : UserControl
                             if (!token.IsCancellationRequested)
                             {
                                 expandLabel.Text = "加载回复失败，点击重试";
+                                AutomationProperties.SetName(expandButton, "加载回复失败，点击重试");
                                 expandButton.IsEnabled = true;
                                 ShowError("回复加载失败", ex.Message);
                             }
@@ -441,11 +472,13 @@ public sealed partial class CommentsPaneControl : UserControl
         if (_totalCount > 0)
         {
             CommentCountText.Text = FormatCount(_totalCount);
+            AutomationProperties.SetName(CommentCountText, $"共 {_totalCount:N0} 条评论");
             CommentCountText.Visibility = Visibility.Visible;
         }
         else
         {
             CommentCountText.Text = "";
+            AutomationProperties.SetName(CommentCountText, "");
             CommentCountText.Visibility = Visibility.Collapsed;
         }
     }
@@ -526,6 +559,7 @@ public sealed partial class CommentsPaneControl : UserControl
         CommentNotice.Message = message;
         CommentNotice.IsOpen = true;
         CommentNoticeHost.Visibility = Visibility.Visible;
+        AccessibilityAnnouncer.Announce(CommentNotice, $"{title}：{message}", "ZhihuFluent.CommentsError");
     }
 
     private void HideNotice()

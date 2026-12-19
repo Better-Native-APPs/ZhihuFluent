@@ -1,6 +1,7 @@
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
+using Microsoft.UI.Xaml.Automation.Peers;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
@@ -249,6 +250,15 @@ public sealed partial class FeedPage : Page
             "search" => $"搜索 · {_request.Query}",
             _ => "推荐"
         };
+        AutomationProperties.SetName(FeedBusy, _request.Kind switch
+        {
+            "hot" => "正在加载热榜内容",
+            "following" => "正在加载关注动态",
+            "collections" => "正在加载收藏夹内容",
+            "history" => "正在加载浏览历史",
+            "search" => "正在搜索知乎内容",
+            _ => "正在加载推荐内容"
+        });
         EmptyFeed.Text = _request.Kind == "history"
             ? "还没有浏览历史，打开任意回答或文章后会自动记录"
             : "暂时没有内容，试试点击右下角刷新或切换热榜";
@@ -316,6 +326,13 @@ public sealed partial class FeedPage : Page
             _offset += items.Count;
             _feedIsEnd = isEnd || items.Count == 0;
             EmptyFeed.Visibility = _feedIds.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+            if (reset)
+            {
+                AccessibilityAnnouncer.Announce(
+                    FeedTitle,
+                    _feedIds.Count == 0 ? $"{FeedTitle.Text}暂无内容" : $"{FeedTitle.Text}已加载 {_feedIds.Count} 条内容",
+                    "ZhihuFluent.FeedLoaded");
+            }
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested) { }
         catch (Exception ex)
@@ -382,6 +399,7 @@ public sealed partial class FeedPage : Page
         var body = new StackPanel { Spacing = 12 };
         var content = new StackPanel { Spacing = 10 };
 
+        int? hotRankValue = null;
         if (_request.Kind == "hot")
         {
             var rank = _feedIds.Count;
@@ -392,6 +410,7 @@ public sealed partial class FeedPage : Page
                 rank = hotRank;
                 metrics = metrics[(separator + 3)..];
             }
+            hotRankValue = rank;
             var header = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10 };
             var rankColor = rank switch
             {
@@ -421,6 +440,7 @@ public sealed partial class FeedPage : Page
                         : ResourceBrush("TextFillColorTertiaryBrush")
                 }
             };
+            AutomationProperties.SetAccessibilityView(rankBadge, AccessibilityView.Raw);
             header.Children.Add(rankBadge);
             if (!string.IsNullOrWhiteSpace(metrics))
             {
@@ -435,7 +455,7 @@ public sealed partial class FeedPage : Page
         }
         else if (item.Kind == ZhihuContentKind.Article)
         {
-            content.Children.Add(new Border
+            var articleBadge = new Border
             {
                 Background = ResourceBrush("ControlFillColorDefaultBrush"),
                 BorderBrush = ResourceBrush("ControlStrokeColorDefaultBrush"),
@@ -444,7 +464,9 @@ public sealed partial class FeedPage : Page
                 Padding = new Thickness(7, 2, 7, 2),
                 HorizontalAlignment = HorizontalAlignment.Left,
                 Child = new TextBlock { Text = "专栏文章", Style = ResourceStyle("FeedMetadataTextStyle") }
-            });
+            };
+            AutomationProperties.SetAccessibilityView(articleBadge, AccessibilityView.Raw);
+            content.Children.Add(articleBadge);
         }
 
         var titleBlock = new TextBlock
@@ -452,6 +474,7 @@ public sealed partial class FeedPage : Page
             Text = item.Title,
             Style = ResourceStyle("FeedTitleTextStyle")
         };
+        AutomationProperties.SetHeadingLevel(titleBlock, AutomationHeadingLevel.Level3);
         var titleButton = new Button
         {
             Style = ResourceStyle("FluentSubtleButtonStyle"),
@@ -460,7 +483,12 @@ public sealed partial class FeedPage : Page
             HorizontalContentAlignment = HorizontalAlignment.Left,
             Content = titleBlock
         };
-        AutomationProperties.SetName(titleButton, $"打开 {item.Title}");
+        var titleAccessibleName = hotRankValue is { } r
+            ? $"热榜第 {r} 名：{item.Title}"
+            : item.Kind == ZhihuContentKind.Article
+                ? $"打开专栏文章：{item.Title}"
+                : $"打开 {item.Title}";
+        AutomationProperties.SetName(titleButton, titleAccessibleName);
         titleButton.Click += (_, _) => NavigateToItem(item);
         content.Children.Add(titleButton);
 
@@ -471,6 +499,7 @@ public sealed partial class FeedPage : Page
             authorRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             authorRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             var avatar = new PersonPicture { Width = 22, Height = 22, DisplayName = item.Author.Name };
+            AutomationProperties.SetAccessibilityView(avatar, AccessibilityView.Raw);
             _ = LoadAvatarAsync(avatar, item.Author.AvatarUrl, 64, token);
             authorRow.Children.Add(avatar);
             var name = new TextBlock
@@ -527,6 +556,7 @@ public sealed partial class FeedPage : Page
                 CornerRadius = new CornerRadius(4),
                 Background = ResourceBrush("SubtleFillColorSecondaryBrush")
             };
+            AutomationProperties.SetAccessibilityView(thumbnail, AccessibilityView.Raw);
             Grid.SetColumn(thumbnail, 1);
             preview.Children.Add(thumbnail);
             content.Children.Add(preview);
@@ -558,7 +588,6 @@ public sealed partial class FeedPage : Page
             IsTapEnabled = true,
             HorizontalAlignment = HorizontalAlignment.Stretch
         };
-        AutomationProperties.SetName(open, $"阅读 {item.Title}");
         open.Tapped += (_, args) =>
         {
             args.Handled = true;
@@ -568,23 +597,32 @@ public sealed partial class FeedPage : Page
 
         var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
         var vote = _votes.GetValueOrDefault(ContentId(item), item.UserVote);
-        var up = CreateVoteButton(FluentSymbol.CaretUp, $"赞同 {FormatCount(item.VoteupCount)}", vote == ZhihuVoteType.Up);
-        var down = CreateVoteButton(FluentSymbol.CaretDown, null, vote == ZhihuVoteType.Down);
+        var upCountText = FormatCount(item.VoteupCount);
+        var up = CreateVoteButton(
+            FluentSymbol.CaretUp,
+            $"赞同 {upCountText}",
+            vote == ZhihuVoteType.Up,
+            vote == ZhihuVoteType.Up ? $"已赞同，{upCountText} 赞同" : $"赞同，{upCountText} 赞同");
+        var down = CreateVoteButton(
+            FluentSymbol.CaretDown,
+            null,
+            vote == ZhihuVoteType.Down,
+            vote == ZhihuVoteType.Down ? "已反对" : "反对");
         down.Padding = new Thickness(8, 5, 8, 5);
-        AutomationProperties.SetName(down, "反对回答");
         var canVote = item.Kind == ZhihuContentKind.Answer;
         up.Visibility = down.Visibility = canVote ? Visibility.Visible : Visibility.Collapsed;
         up.Click += async (_, _) => await VoteFeedAsync(item, ZhihuVoteType.Up, up, down);
         down.Click += async (_, _) => await VoteFeedAsync(item, ZhihuVoteType.Down, up, down);
 
-        var comments = CreateActionButton(FluentSymbol.Comment, $"{FormatCount(item.CommentCount)} 条评论", "查看评论");
+        var commentsCountText = FormatCount(item.CommentCount);
+        var comments = CreateActionButton(FluentSymbol.Comment, $"{commentsCountText} 条评论", $"评论，{commentsCountText} 条评论");
         comments.Visibility = item.Kind is ZhihuContentKind.Answer or ZhihuContentKind.Article
             ? Visibility.Visible
             : Visibility.Collapsed;
-        comments.Click += async (_, _) => await ShowCommentsAsync(item.Kind, ContentId(item), item.CommentCount);
+        comments.Click += async (_, _) => await ShowCommentsAsync(item.Kind, ContentId(item), item.CommentCount, comments);
 
         var isSaved = _bookmarks.Contains(item);
-        var bookmark = CreateActionButton(FluentSymbol.Bookmark, isSaved ? "已收藏" : "收藏", "本地阅读收藏", filled: isSaved);
+        var bookmark = CreateActionButton(FluentSymbol.Bookmark, isSaved ? "已收藏" : "收藏", isSaved ? "已收藏" : "收藏", filled: isSaved);
         bookmark.Click += (_, _) => ToggleBookmark(item);
 
         _cardActions[key] = (item, up, down, bookmark);
@@ -695,6 +733,13 @@ public sealed partial class FeedPage : Page
                 throw new InvalidOperationException("知乎未接受本次投票，请稍后重试。");
             _votes[id] = vote;
             UpdateVoteButtons();
+            var voteStatus = vote switch
+            {
+                ZhihuVoteType.Up => "已赞同",
+                ZhihuVoteType.Down => "已反对",
+                _ => previous == ZhihuVoteType.Up ? "已取消赞同" : "已取消反对"
+            };
+            AccessibilityAnnouncer.Announce(upButton, voteStatus, "ZhihuFluent.Vote");
         }
         catch (Exception ex) { ShowError("投票失败", ex); }
         finally { upButton.IsEnabled = downButton.IsEnabled = true; }
@@ -706,8 +751,19 @@ public sealed partial class FeedPage : Page
         {
             var vote = _votes.GetValueOrDefault(ContentId(item), item.UserVote);
             var count = Math.Max(0, item.VoteupCount + (vote == ZhihuVoteType.Up ? 1 : 0) - (item.UserVote == ZhihuVoteType.Up ? 1 : 0));
-            UpdateVoteButton(up, FluentSymbol.CaretUp, $"赞同 {FormatCount(count)}", vote == ZhihuVoteType.Up);
-            UpdateVoteButton(down, FluentSymbol.CaretDown, null, vote == ZhihuVoteType.Down);
+            var countText = FormatCount(count);
+            UpdateVoteButton(
+                up,
+                FluentSymbol.CaretUp,
+                $"赞同 {countText}",
+                vote == ZhihuVoteType.Up,
+                vote == ZhihuVoteType.Up ? $"已赞同，{countText} 赞同" : $"赞同，{countText} 赞同");
+            UpdateVoteButton(
+                down,
+                FluentSymbol.CaretDown,
+                null,
+                vote == ZhihuVoteType.Down,
+                vote == ZhihuVoteType.Down ? "已反对" : "反对");
         }
     }
 
@@ -720,14 +776,15 @@ public sealed partial class FeedPage : Page
         }
     }
 
-    private async Task ShowCommentsAsync(ZhihuContentKind kind, string targetId, int commentCount)
+    private async Task ShowCommentsAsync(ZhihuContentKind kind, string targetId, int commentCount, Control? trigger = null)
     {
         if (string.IsNullOrWhiteSpace(targetId)) return;
-        _commentsPreviousFocus = FocusManager.GetFocusedElement(XamlRoot) as Control;
+        _commentsPreviousFocus = trigger ?? FocusManager.GetFocusedElement(XamlRoot) as Control;
         UpdateCommentsSheetLayout();
         CommentsOverlay.Visibility = Visibility.Visible;
         FeedScroll.IsHitTestVisible = false;
         AnimateCommentsOpen();
+        AccessibilityAnnouncer.Announce(CommentsSheetHost, "已打开评论窗口", "ZhihuFluent.CommentsOpen");
         DispatcherQueue.TryEnqueue(() =>
         {
             if (CommentsOverlay.Visibility == Visibility.Visible) CommentsPane.FocusCloseButton();
@@ -794,28 +851,34 @@ public sealed partial class FeedPage : Page
         CommentsSheetTranslation.Y = 0;
         CommentsSheetHost.Opacity = 1;
         FeedScroll.IsHitTestVisible = true;
-        if (wasOpen && IsLoaded) _commentsPreviousFocus?.Focus(FocusState.Programmatic);
+        if (wasOpen && IsLoaded)
+        {
+            _commentsPreviousFocus?.Focus(FocusState.Programmatic);
+            AccessibilityAnnouncer.Announce(FeedRoot, "已关闭评论窗口", "ZhihuFluent.CommentsClose");
+        }
         _commentsPreviousFocus = null;
     }
 
-    private static Button CreateVoteButton(FluentSymbol symbol, string? label, bool active)
+    private static Button CreateVoteButton(FluentSymbol symbol, string? label, bool active, string accessibleName)
     {
         var button = new Button();
-        UpdateVoteButton(button, symbol, label, active);
+        UpdateVoteButton(button, symbol, label, active, accessibleName);
         return button;
     }
 
-    private static void UpdateVoteButton(Button button, FluentSymbol symbol, string? label, bool active)
+    private static void UpdateVoteButton(Button button, FluentSymbol symbol, string? label, bool active, string accessibleName)
     {
         button.Style = ResourceStyle(active ? "ZhihuVoteActiveButtonStyle" : "ZhihuVoteButtonStyle");
         var panel = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4 };
-        panel.Children.Add(new FluentSymbolIcon
+        var icon = new FluentSymbolIcon
         {
             Symbol = symbol,
             IconVariant = FluentIconVariant.Filled,
             FontSize = 14,
             VerticalAlignment = VerticalAlignment.Center
-        });
+        };
+        AutomationProperties.SetAccessibilityView(icon, AccessibilityView.Raw);
+        panel.Children.Add(icon);
         if (!string.IsNullOrWhiteSpace(label))
         {
             panel.Children.Add(new TextBlock
@@ -825,18 +888,21 @@ public sealed partial class FeedPage : Page
             });
         }
         button.Content = panel;
+        AutomationProperties.SetName(button, accessibleName);
     }
 
     private static Button CreateActionButton(FluentSymbol symbol, string label, string accessibleName, bool filled = false)
     {
         var content = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
-        content.Children.Add(new FluentSymbolIcon
+        var icon = new FluentSymbolIcon
         {
             Symbol = symbol,
             IconVariant = filled ? FluentIconVariant.Filled : FluentIconVariant.Regular,
             FontSize = 15,
             VerticalAlignment = VerticalAlignment.Center
-        });
+        };
+        AutomationProperties.SetAccessibilityView(icon, AccessibilityView.Raw);
+        content.Children.Add(icon);
         content.Children.Add(new TextBlock { Text = label, VerticalAlignment = VerticalAlignment.Center });
         var button = new Button { Content = content, Style = ResourceStyle("FeedActionButtonStyle") };
         AutomationProperties.SetName(button, accessibleName);
@@ -852,6 +918,7 @@ public sealed partial class FeedPage : Page
             if (panel.Children.LastOrDefault() is TextBlock text)
                 text.Text = label;
         }
+        AutomationProperties.SetName(button, label);
     }
 
     private static string GetCanonicalUrl(ZhihuContentKind kind, string targetId, string? questionId) => kind switch
@@ -1013,6 +1080,7 @@ public sealed partial class FeedPage : Page
                         : ResourceBrush("TextFillColorTertiaryBrush")
                 }
             };
+            AutomationProperties.SetAccessibilityView(badge, AccessibilityView.Raw);
             row.Children.Add(badge);
 
             var textCol = new StackPanel { Spacing = 2 };
@@ -1107,6 +1175,7 @@ public sealed partial class FeedPage : Page
         ClearHistoryButton.Visibility = Visibility.Collapsed;
         EmptyFeed.Text = "还没有浏览历史，打开任意回答或文章后会自动记录";
         EmptyFeed.Visibility = Visibility.Visible;
+        AccessibilityAnnouncer.Announce(EmptyFeed, "已清空浏览历史", "ZhihuFluent.HistoryCleared");
     }
 
     private void SidebarViewAllHot_Click(object sender, RoutedEventArgs args) =>
@@ -1187,6 +1256,7 @@ public sealed partial class FeedPage : Page
         FeedNotice.Message = message;
         FeedNotice.IsOpen = true;
         FeedNoticeHost.Visibility = Visibility.Visible;
+        AccessibilityAnnouncer.Announce(FeedNotice, $"{title}：{message}", "ZhihuFluent.FeedError");
     }
 
     private void HideNotice()

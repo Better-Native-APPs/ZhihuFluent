@@ -1,6 +1,7 @@
 using Microsoft.UI;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
+using Microsoft.UI.Xaml.Automation.Peers;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Documents;
@@ -15,6 +16,7 @@ using Windows.UI.Text;
 using Windows.UI.ViewManagement;
 using ZhihuFluent.App.Services;
 using ZhihuKernel.Abstractions.Models;
+using ZhihuKernel.Core.Parsing;
 using FluentIconVariant = FluentIcons.Common.IconVariant;
 using FluentSymbol = FluentIcons.Common.Symbol;
 using FluentSymbolIcon = FluentIcons.WinUI.SymbolIcon;
@@ -158,20 +160,34 @@ public sealed class NativeZhihuDocumentRenderer(
         LinkCardBlock link => RenderLinkCard(link, options),
         DetailsBlock details => RenderDetails(details, options, segments),
         FootnotesBlock footnotes => RenderFootnotes(footnotes, options),
-        MathBlock equation => new ScrollViewer
+        MathBlock equation => RenderMathBlock(equation, options),
+        DividerBlock => RenderDivider(options),
+        _ => new TextBlock { Text = "暂不支持的内容块", FontFamily = options.ReadingFont, TextWrapping = TextWrapping.Wrap }
+    };
+
+    private UIElement RenderMathBlock(MathBlock equation, RenderOptions options)
+    {
+        var scroll = new ScrollViewer
         {
             Content = RenderMath(equation.Tex, equation.EquationSvgUrl, options.FontSize),
             HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
             VerticalScrollBarVisibility = ScrollBarVisibility.Disabled,
             HorizontalAlignment = HorizontalAlignment.Center
-        },
-        DividerBlock => new Rectangle
+        };
+        AutomationProperties.SetName(scroll, $"数学公式：{equation.Tex}");
+        return scroll;
+    }
+
+    private UIElement RenderDivider(RenderOptions options)
+    {
+        var divider = new Rectangle
         {
             Style = Style("DocumentDividerStyle"),
             Margin = options.Compact ? new Thickness(0, 4, 0, 4) : new Thickness(0, 10, 0, 10)
-        },
-        _ => new TextBlock { Text = "暂不支持的内容块", FontFamily = options.ReadingFont, TextWrapping = TextWrapping.Wrap }
-    };
+        };
+        AutomationProperties.SetAccessibilityView(divider, AccessibilityView.Raw);
+        return divider;
+    }
 
     private UIElement RenderHeading(HeadingBlock heading, RenderOptions options)
     {
@@ -205,13 +221,24 @@ public sealed class NativeZhihuDocumentRenderer(
                 ? (Brush)Application.Current.Resources["TextFillColorSecondaryBrush"]
                 : (Brush)Application.Current.Resources["TextFillColorPrimaryBrush"]
         };
+        var headingLevel = level switch
+        {
+            1 => AutomationHeadingLevel.Level1,
+            2 => AutomationHeadingLevel.Level2,
+            3 => AutomationHeadingLevel.Level3,
+            4 => AutomationHeadingLevel.Level4,
+            5 => AutomationHeadingLevel.Level5,
+            _ => AutomationHeadingLevel.Level6
+        };
+        AutomationProperties.SetHeadingLevel(rich, headingLevel);
+
         var paragraph = new Paragraph();
         AddInlines(paragraph.Inlines, heading.Inlines, options with { FontSize = fontSize });
         rich.Blocks.Add(paragraph);
 
         if (!options.Compact && level == 2)
         {
-            return new Border
+            var headingBorder = new Border
             {
                 BorderBrush = (Brush)Application.Current.Resources["AccentFillColorDefaultBrush"],
                 BorderThickness = new Thickness(3, 0, 0, 0),
@@ -219,6 +246,8 @@ public sealed class NativeZhihuDocumentRenderer(
                 Margin = new Thickness(0, topMargin, 0, bottomMargin),
                 Child = rich
             };
+            AutomationProperties.SetAccessibilityView(headingBorder, AccessibilityView.Raw);
+            return headingBorder;
         }
 
         rich.Margin = new Thickness(0, topMargin, 0, bottomMargin);
@@ -229,12 +258,14 @@ public sealed class NativeZhihuDocumentRenderer(
     {
         var content = RenderBlocks(quote.Blocks, options with { FontSize = Math.Max(12, options.FontSize - 0.5) }, segments);
         content.Opacity = 0.9;
-        return new Border
+        var quoteBorder = new Border
         {
             Style = Style("QuoteBorderStyle"),
             Padding = options.Compact ? new Thickness(12, 8, 12, 8) : new Thickness(16, 12, 16, 12),
             Child = content
         };
+        AutomationProperties.SetAccessibilityView(quoteBorder, AccessibilityView.Raw);
+        return quoteBorder;
     }
 
     private UIElement RenderCallout(CalloutBlock callout, RenderOptions options, SegmentRenderContext? segments = null)
@@ -250,6 +281,7 @@ public sealed class NativeZhihuDocumentRenderer(
 
         var titleText = string.IsNullOrWhiteSpace(callout.Title) ? defaultLabel : callout.Title;
         var icon = new FluentSymbolIcon { Symbol = symbol, FontSize = options.Compact ? 14 : 16, VerticalAlignment = VerticalAlignment.Center };
+        AutomationProperties.SetAccessibilityView(icon, AccessibilityView.Raw);
         var titleBlock = new TextBlock
         {
             Text = titleText,
@@ -279,6 +311,7 @@ public sealed class NativeZhihuDocumentRenderer(
             Padding = options.Compact ? new Thickness(12, 8, 12, 8) : new Thickness(16, 12, 16, 12),
             Child = stack
         };
+        AutomationProperties.SetAccessibilityView(card, AccessibilityView.Raw);
 
         void ApplyCalloutPalette()
         {
@@ -361,6 +394,7 @@ public sealed class NativeZhihuDocumentRenderer(
             return text;
 
         var overlayCanvas = new Canvas { IsHitTestVisible = false };
+        AutomationProperties.SetAccessibilityView(overlayCanvas, AccessibilityView.Raw);
         var container = new Grid();
         container.Children.Add(text);
         container.Children.Add(overlayCanvas);
@@ -397,7 +431,7 @@ public sealed class NativeZhihuDocumentRenderer(
             hasDrawn = true;
 
             overlayCanvas.Children.Clear();
-            var strokeBrush = ResourceBrush("TextFillColorTertiaryBrush");
+            var strokeBrush = ResourceBrush("TextFillColorSecondaryBrush");
             foreach (var entry in highlightCursor.HighlightedRuns)
             {
                 var lineSegments = CollectRunLineSegments(entry.Run);
@@ -406,20 +440,22 @@ public sealed class NativeZhihuDocumentRenderer(
                     if (seg.Right <= seg.Left + 0.5)
                         continue;
 
-                    var glyphBottom = Math.Min(seg.Bottom - 2.0, seg.Top + options.FontSize * 1.18);
-                    var y = Math.Round(glyphBottom + 0.5, 1);
-                    overlayCanvas.Children.Add(new Line
+                    var glyphBottom = Math.Min(seg.Bottom - 0.5, seg.Top + options.FontSize * 1.32);
+                    var y = Math.Round(glyphBottom, 1);
+                    var line = new Line
                     {
                         X1 = seg.Left,
                         X2 = seg.Right,
                         Y1 = y,
                         Y2 = y,
                         Stroke = strokeBrush,
-                        StrokeThickness = 1.15,
-                        StrokeDashArray = new DoubleCollection { 2.0, 2.0 },
-                        Opacity = 0.72,
+                        StrokeThickness = 1.4,
+                        StrokeDashArray = new DoubleCollection { 2.5, 2.0 },
+                        Opacity = 0.85,
                         IsHitTestVisible = false
-                    });
+                    };
+                    AutomationProperties.SetAccessibilityView(line, AccessibilityView.Raw);
+                    overlayCanvas.Children.Add(line);
                 }
             }
         }
@@ -579,10 +615,25 @@ public sealed class NativeZhihuDocumentRenderer(
         Point? pointerPosition)
     {
         var state = span.State;
-        var flyout = new MenuFlyout
+        var flyout = new Flyout
         {
             Placement = FlyoutPlacementMode.Top
         };
+        var presenterStyle = new Style(typeof(FlyoutPresenter));
+        presenterStyle.Setters.Add(new Setter(Control.PaddingProperty, new Thickness(4, 2, 4, 2)));
+        presenterStyle.Setters.Add(new Setter(FrameworkElement.MinWidthProperty, 0.0));
+        presenterStyle.Setters.Add(new Setter(FrameworkElement.MinHeightProperty, 0.0));
+        presenterStyle.Setters.Add(new Setter(Control.CornerRadiusProperty, new CornerRadius(8)));
+        flyout.FlyoutPresenterStyle = presenterStyle;
+
+        var bar = new CommandBar
+        {
+            DefaultLabelPosition = CommandBarDefaultLabelPosition.Right,
+            OverflowButtonVisibility = CommandBarOverflowButtonVisibility.Collapsed,
+            IsDynamicOverflowEnabled = false,
+            Background = new SolidColorBrush(Colors.Transparent)
+        };
+        AutomationProperties.SetName(bar, "划线操作栏");
 
         // 1. Like highlight
         var likeIcon = new FluentSymbolIcon
@@ -590,26 +641,35 @@ public sealed class NativeZhihuDocumentRenderer(
             Symbol = FluentSymbol.ThumbLike,
             IconVariant = state.IsLiked ? FluentIconVariant.Filled : FluentIconVariant.Regular
         };
-        var likeLabel = state.IsLiked
-            ? (state.LikeCount > 0 ? $"已赞同划线 · {FormatSegmentCount(state.LikeCount)}" : "已赞同划线")
-            : (state.LikeCount > 0 ? $"赞同划线 · {FormatSegmentCount(state.LikeCount)}" : "赞同划线");
-        var likeItem = new MenuFlyoutItem
+        var likeButton = new AppBarButton
         {
-            Text = likeLabel,
             Icon = likeIcon,
             IsEnabled = segments.OnSegmentLike is not null && !state.LikeBusy
         };
-        AutomationProperties.SetName(likeItem, likeLabel);
-        likeItem.Click += async (_, _) =>
+        void SyncLikeButton()
+        {
+            likeButton.Label = state.IsLiked
+                ? (state.LikeCount > 0 ? $"已赞同 {FormatSegmentCount(state.LikeCount)}" : "已赞同")
+                : (state.LikeCount > 0 ? $"赞同 {FormatSegmentCount(state.LikeCount)}" : "赞同");
+            likeIcon.IconVariant = state.IsLiked ? FluentIconVariant.Filled : FluentIconVariant.Regular;
+            likeButton.Foreground = state.IsLiked
+                ? ResourceBrush("AccentTextFillColorPrimaryBrush")
+                : ResourceBrush("TextFillColorPrimaryBrush");
+            AutomationProperties.SetName(likeButton, likeButton.Label);
+        }
+        SyncLikeButton();
+        likeButton.Click += async (_, _) =>
         {
             if (state.LikeBusy || segments.OnSegmentLike is null)
                 return;
             state.LikeBusy = true;
+            likeButton.IsEnabled = false;
             var prevLiked = state.IsLiked;
             var prevCount = state.LikeCount;
             var nextLiked = !prevLiked;
             state.IsLiked = nextLiked;
             state.LikeCount = Math.Max(0, prevCount + (nextLiked ? 1 : -1));
+            SyncLikeButton();
             try
             {
                 var ok = await segments.OnSegmentLike(span.Info, span.Mark, span.Snippet, nextLiked);
@@ -617,53 +677,57 @@ public sealed class NativeZhihuDocumentRenderer(
                 {
                     state.IsLiked = prevLiked;
                     state.LikeCount = prevCount;
+                    SyncLikeButton();
                 }
             }
             catch (Exception)
             {
                 state.IsLiked = prevLiked;
                 state.LikeCount = prevCount;
+                SyncLikeButton();
             }
             finally
             {
                 state.LikeBusy = false;
+                likeButton.IsEnabled = true;
             }
         };
-        flyout.Items.Add(likeItem);
+        bar.PrimaryCommands.Add(likeButton);
 
         // 2. View highlight comments
         var commentLabel = state.CommentCount > 0
-            ? $"查看 {FormatSegmentCount(state.CommentCount)} 条划线评论"
-            : "查看划线评论";
-        var commentItem = new MenuFlyoutItem
+            ? $"评论 {FormatSegmentCount(state.CommentCount)}"
+            : "查看评论";
+        var commentButton = new AppBarButton
         {
-            Text = commentLabel,
+            Label = commentLabel,
             Icon = new FluentSymbolIcon { Symbol = FluentSymbol.Comment },
             IsEnabled = segments.OnSegmentClick is not null && span.Mark.SegmentIds.Count > 0
         };
-        AutomationProperties.SetName(commentItem, commentLabel);
-        commentItem.Click += (_, _) =>
+        AutomationProperties.SetName(commentButton, commentLabel);
+        commentButton.Click += (_, _) =>
         {
+            flyout.Hide();
             segments.OnSegmentClick?.Invoke(span.Info, span.Mark, span.Snippet);
         };
-        flyout.Items.Add(commentItem);
+        bar.PrimaryCommands.Add(commentButton);
 
-        // 3. Separator
-        flyout.Items.Add(new MenuFlyoutSeparator());
-
-        // 4. Copy highlight snippet
-        var copyItem = new MenuFlyoutItem
+        // 3. Copy highlight snippet
+        var copyButton = new AppBarButton
         {
-            Text = "复制划线内容",
+            Label = "复制",
             Icon = new FluentSymbolIcon { Symbol = FluentSymbol.Copy }
         };
-        AutomationProperties.SetName(copyItem, "复制划线内容");
-        copyItem.Click += (_, _) =>
+        AutomationProperties.SetName(copyButton, "复制划线内容");
+        copyButton.Click += (_, _) =>
         {
             var quoteText = string.IsNullOrWhiteSpace(span.Snippet) ? span.Info.Text : span.Snippet;
             CopyToClipboard(quoteText);
+            flyout.Hide();
         };
-        flyout.Items.Add(copyItem);
+        bar.PrimaryCommands.Add(copyButton);
+
+        flyout.Content = bar;
 
         var clickAnchorPoint = ResolveRunAnchorPoint(clickedRun, pointerPosition, hostText);
         flyout.ShowAt(hostText, new FlyoutShowOptions
@@ -868,7 +932,7 @@ public sealed class NativeZhihuDocumentRenderer(
                     var resolvedUrl = UnwrapZhihuLink(link.Url);
                     var hyperlink = new Hyperlink();
                     AddInlines(hyperlink.Inlines, link.Children, options, highlightCursor, inHyperlink: true);
-                    hyperlink.Click += async (_, _) => await OpenExternalAsync(resolvedUrl);
+                    hyperlink.Click += (_, _) => _ = ZhihuLinkRouter.OpenUrlAsync(resolvedUrl);
                     target.Add(hyperlink);
                     break;
                 case MathInline equation:
@@ -1151,6 +1215,8 @@ public sealed class NativeZhihuDocumentRenderer(
 
         if (hasUrl)
         {
+            var url = UnwrapZhihuLink(footnoteRef.Url!);
+            var isInternal = ZhihuLinkRouter.IsInternalZhihuUrl(url);
             var button = new Button
             {
                 Content = label,
@@ -1164,9 +1230,10 @@ public sealed class NativeZhihuDocumentRenderer(
             };
             if (!string.IsNullOrWhiteSpace(tooltipText))
                 ToolTipService.SetToolTip(button, tooltipText);
-            var url = footnoteRef.Url!;
-            button.Click += async (_, _) => await OpenExternalAsync(url);
-            AutomationProperties.SetName(button, $"注释 {footnoteRef.Label}");
+            button.Click += (_, _) => _ = ZhihuLinkRouter.OpenUrlAsync(url);
+            AutomationProperties.SetName(
+                button,
+                isInternal ? $"注释 {footnoteRef.Label}，在应用内打开知乎内容" : $"注释 {footnoteRef.Label}");
             return button;
         }
 
@@ -1187,12 +1254,16 @@ public sealed class NativeZhihuDocumentRenderer(
     {
         var hasText = !string.IsNullOrWhiteSpace(footnoteRef.CitationText);
         var hasUrl = !string.IsNullOrWhiteSpace(footnoteRef.Url);
-        if (hasText && hasUrl && !string.Equals(footnoteRef.CitationText, footnoteRef.Url, StringComparison.OrdinalIgnoreCase))
-            return $"{footnoteRef.CitationText}\n{footnoteRef.Url}";
+        if (hasUrl)
+        {
+            var resolvedUrl = UnwrapZhihuLink(footnoteRef.Url!);
+            var actionHint = ZhihuLinkRouter.GetLinkToolTip(resolvedUrl);
+            if (hasText && !string.Equals(footnoteRef.CitationText, resolvedUrl, StringComparison.OrdinalIgnoreCase))
+                return $"{footnoteRef.CitationText}\n{actionHint}";
+            return actionHint;
+        }
         if (hasText)
             return footnoteRef.CitationText;
-        if (hasUrl)
-            return footnoteRef.Url;
         return null;
     }
 
@@ -1221,14 +1292,16 @@ public sealed class NativeZhihuDocumentRenderer(
             VerticalAlignment = VerticalAlignment.Center
         };
 
-        var langPillContent = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 5 };
-        langPillContent.Children.Add(new FluentSymbolIcon
+        var langIcon = new FluentSymbolIcon
         {
             Symbol = FluentSymbol.Code,
             FontSize = 12,
             VerticalAlignment = VerticalAlignment.Center,
             Foreground = (Brush)Application.Current.Resources["AccentTextFillColorPrimaryBrush"]
-        });
+        };
+        AutomationProperties.SetAccessibilityView(langIcon, AccessibilityView.Raw);
+        var langPillContent = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 5 };
+        langPillContent.Children.Add(langIcon);
         langPillContent.Children.Add(new TextBlock
         {
             Text = languageDisplay,
@@ -1262,11 +1335,13 @@ public sealed class NativeZhihuDocumentRenderer(
         headerGrid.Children.Add(leftHeader);
 
         var copyIcon = new FluentSymbolIcon { Symbol = FluentSymbol.Copy, FontSize = 13 };
+        AutomationProperties.SetAccessibilityView(copyIcon, AccessibilityView.Raw);
         var copyText = new TextBlock { Text = "复制", FontSize = 12, VerticalAlignment = VerticalAlignment.Center };
         var copyContent = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 5 };
         copyContent.Children.Add(copyIcon);
         copyContent.Children.Add(copyText);
 
+        var copyButtonName = $"复制 {languageDisplay} 代码";
         var copyButton = new Button
         {
             Content = copyContent,
@@ -1276,17 +1351,19 @@ public sealed class NativeZhihuDocumentRenderer(
             HorizontalAlignment = HorizontalAlignment.Right,
             VerticalAlignment = VerticalAlignment.Center
         };
-        AutomationProperties.SetName(copyButton, "复制代码");
+        AutomationProperties.SetName(copyButton, copyButtonName);
         copyButton.Click += async (_, _) =>
         {
             CopyToClipboard(normalizedCode);
             copyIcon.Symbol = FluentSymbol.Checkmark;
             copyText.Text = "已复制";
+            AutomationProperties.SetName(copyButton, "已复制代码");
             await Task.Delay(1800);
             if (copyButton.IsLoaded)
             {
                 copyIcon.Symbol = FluentSymbol.Copy;
                 copyText.Text = "复制";
+                AutomationProperties.SetName(copyButton, copyButtonName);
             }
         };
         headerGrid.Children.Add(copyButton);
@@ -1300,6 +1377,7 @@ public sealed class NativeZhihuDocumentRenderer(
         };
         container.Children.Add(headerBorder);
 
+        var codeSummary = $"{languageDisplay} 代码块，共 {tokenizedLines.Count} 行";
         var codeRich = new RichTextBlock
         {
             FontFamily = CodeFontFamily,
@@ -1310,6 +1388,7 @@ public sealed class NativeZhihuDocumentRenderer(
             TextWrapping = TextWrapping.NoWrap,
             Padding = options.Compact ? new Thickness(12, 9, 14, 10) : new Thickness(14, 12, 16, 12)
         };
+        AutomationProperties.SetName(codeRich, codeSummary);
 
         TextBlock? gutterText = null;
         UIElement scrollContent;
@@ -1331,6 +1410,7 @@ public sealed class NativeZhihuDocumentRenderer(
                 Padding = options.Compact ? new Thickness(10, 9, 10, 10) : new Thickness(12, 12, 12, 12),
                 MinWidth = tokenizedLines.Count >= 100 ? 46 : 36
             };
+            AutomationProperties.SetAccessibilityView(gutterText, AccessibilityView.Raw);
 
             var gutterBorder = new Border
             {
@@ -1338,6 +1418,7 @@ public sealed class NativeZhihuDocumentRenderer(
                 BorderThickness = new Thickness(0, 0, 1, 0),
                 Child = gutterText
             };
+            AutomationProperties.SetAccessibilityView(gutterBorder, AccessibilityView.Raw);
 
             bodyGrid.Children.Add(gutterBorder);
             Grid.SetColumn(codeRich, 1);
@@ -1349,12 +1430,14 @@ public sealed class NativeZhihuDocumentRenderer(
             scrollContent = codeRich;
         }
 
-        container.Children.Add(new ScrollViewer
+        var codeScroll = new ScrollViewer
         {
             HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
             VerticalScrollBarVisibility = ScrollBarVisibility.Disabled,
             Content = scrollContent
-        });
+        };
+        AutomationProperties.SetName(codeScroll, codeSummary);
+        container.Children.Add(codeScroll);
 
         var card = new Border
         {
@@ -1363,6 +1446,7 @@ public sealed class NativeZhihuDocumentRenderer(
             CornerRadius = new CornerRadius(8),
             Child = container
         };
+        AutomationProperties.SetName(card, codeSummary);
 
         void ApplySyntaxTheme()
         {
@@ -1527,14 +1611,16 @@ public sealed class NativeZhihuDocumentRenderer(
     {
         var cardContent = new StackPanel { Spacing = options.Compact ? 6 : 10 };
 
-        var header = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 7 };
-        header.Children.Add(new FluentSymbolIcon
+        var bookIcon = new FluentSymbolIcon
         {
             Symbol = FluentSymbol.Book,
             FontSize = 14,
             VerticalAlignment = VerticalAlignment.Center,
             Foreground = (Brush)Application.Current.Resources["AccentTextFillColorPrimaryBrush"]
-        });
+        };
+        AutomationProperties.SetAccessibilityView(bookIcon, AccessibilityView.Raw);
+        var header = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 7 };
+        header.Children.Add(bookIcon);
         header.Children.Add(new TextBlock
         {
             Text = "参考资料 / 注释",
@@ -1581,10 +1667,10 @@ public sealed class NativeZhihuDocumentRenderer(
             }
             else if (!string.IsNullOrWhiteSpace(entry.Url))
             {
+                var target = UnwrapZhihuLink(entry.Url);
                 var link = new Hyperlink();
-                link.Inlines.Add(new Run { Text = entry.Url });
-                var target = entry.Url;
-                link.Click += async (_, _) => await OpenExternalAsync(target);
+                link.Inlines.Add(new Run { Text = target });
+                link.Click += (_, _) => _ = ZhihuLinkRouter.OpenUrlAsync(target);
                 paragraph.Inlines.Add(link);
             }
             rich.Blocks.Add(paragraph);
@@ -1609,7 +1695,9 @@ public sealed class NativeZhihuDocumentRenderer(
     private UIElement RenderImage(ImageBlock block, RenderOptions options)
     {
         var resolvedUrl = UnwrapZhihuLink(block.Url);
+        var imageAccessibleName = string.IsNullOrWhiteSpace(block.Caption) ? "正文配图" : block.Caption.Trim();
         var host = new Border { HorizontalAlignment = HorizontalAlignment.Stretch };
+        AutomationProperties.SetName(host, imageAccessibleName);
         var load = new Button
         {
             Content = "点击加载配图",
@@ -1618,6 +1706,9 @@ public sealed class NativeZhihuDocumentRenderer(
             HorizontalAlignment = HorizontalAlignment.Center,
             Padding = new Thickness(12, 8, 12, 8)
         };
+        AutomationProperties.SetName(
+            load,
+            string.IsNullOrWhiteSpace(block.Caption) ? "点击加载正文配图" : $"点击加载配图：{block.Caption.Trim()}");
         CancellationTokenSource? cancellation = null;
         var requested = !settings.Current.CollapseImagesByDefault;
         var imageLoaded = false;
@@ -1681,7 +1772,7 @@ public sealed class NativeZhihuDocumentRenderer(
                 HorizontalAlignment = options.Compact ? HorizontalAlignment.Left : HorizontalAlignment.Center
             };
             if (block.Width > 0) image.MaxWidth = block.Width;
-            AutomationProperties.SetName(image, string.IsNullOrWhiteSpace(block.Caption) ? "配图" : block.Caption);
+            AutomationProperties.SetName(image, imageAccessibleName);
             var imageBorder = new Border
             {
                 CornerRadius = new CornerRadius(8),
@@ -1804,18 +1895,25 @@ public sealed class NativeZhihuDocumentRenderer(
             }
         }
 
+        var tableName = $"表格，{rows.Length} 行 {columns} 列";
+        AutomationProperties.SetName(grid, tableName);
+
+        var scrollViewer = new ScrollViewer
+        {
+            Content = grid,
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
+            VerticalScrollBarVisibility = ScrollBarVisibility.Disabled
+        };
+        AutomationProperties.SetName(scrollViewer, tableName);
+
         var outerBorder = new Border
         {
             CornerRadius = new CornerRadius(8),
             BorderBrush = (Brush)Application.Current.Resources["CardStrokeColorDefaultBrush"],
             BorderThickness = new Thickness(1),
-            Child = new ScrollViewer
-            {
-                Content = grid,
-                HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
-                VerticalScrollBarVisibility = ScrollBarVisibility.Disabled
-            }
+            Child = scrollViewer
         };
+        AutomationProperties.SetName(outerBorder, tableName);
 
         void ApplyZebraStripe()
         {
@@ -1837,6 +1935,8 @@ public sealed class NativeZhihuDocumentRenderer(
     private UIElement RenderLinkCard(LinkCardBlock link, RenderOptions options)
     {
         var resolvedUrl = UnwrapZhihuLink(link.Url);
+        var isInternal = ZhihuLinkRouter.IsInternalZhihuUrl(resolvedUrl);
+        var displayTitle = string.IsNullOrWhiteSpace(link.Title) ? resolvedUrl : link.Title.Trim();
         var domain = Uri.TryCreate(resolvedUrl, UriKind.Absolute, out var parsedUri) ? parsedUri.Host : null;
         var secondaryText = !string.IsNullOrWhiteSpace(link.Subtitle)
             ? (string.IsNullOrWhiteSpace(domain) ? link.Subtitle : $"{link.Subtitle} · {domain}")
@@ -1847,6 +1947,15 @@ public sealed class NativeZhihuDocumentRenderer(
         layout.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         layout.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
+        var badgeIcon = new FluentSymbolIcon
+        {
+            Symbol = FluentSymbol.Globe,
+            FontSize = options.Compact ? 16 : 18,
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center,
+            Foreground = (Brush)Application.Current.Resources["AccentTextFillColorPrimaryBrush"]
+        };
+        AutomationProperties.SetAccessibilityView(badgeIcon, AccessibilityView.Raw);
         var iconBadge = new Border
         {
             Width = options.Compact ? 32 : 36,
@@ -1854,21 +1963,15 @@ public sealed class NativeZhihuDocumentRenderer(
             CornerRadius = new CornerRadius(8),
             Background = (Brush)Application.Current.Resources["SubtleFillColorSecondaryBrush"],
             VerticalAlignment = VerticalAlignment.Center,
-            Child = new FluentSymbolIcon
-            {
-                Symbol = FluentSymbol.Globe,
-                FontSize = options.Compact ? 16 : 18,
-                HorizontalAlignment = HorizontalAlignment.Center,
-                VerticalAlignment = VerticalAlignment.Center,
-                Foreground = (Brush)Application.Current.Resources["AccentTextFillColorPrimaryBrush"]
-            }
+            Child = badgeIcon
         };
+        AutomationProperties.SetAccessibilityView(iconBadge, AccessibilityView.Raw);
         layout.Children.Add(iconBadge);
 
         var textStack = new StackPanel { Spacing = 2, VerticalAlignment = VerticalAlignment.Center };
         textStack.Children.Add(new TextBlock
         {
-            Text = string.IsNullOrWhiteSpace(link.Title) ? resolvedUrl : link.Title,
+            Text = displayTitle,
             Style = Style("BodyStrongTextBlockStyle"),
             FontFamily = options.ReadingFont,
             FontSize = options.Compact ? 13 : 14,
@@ -1897,6 +2000,7 @@ public sealed class NativeZhihuDocumentRenderer(
             VerticalAlignment = VerticalAlignment.Center,
             Foreground = (Brush)Application.Current.Resources["TextFillColorTertiaryBrush"]
         };
+        AutomationProperties.SetAccessibilityView(openGlyph, AccessibilityView.Raw);
         Grid.SetColumn(openGlyph, 2);
         layout.Children.Add(openGlyph);
 
@@ -1926,8 +2030,11 @@ public sealed class NativeZhihuDocumentRenderer(
             CornerRadius = new CornerRadius(8),
             ContextFlyout = flyout
         };
-        AutomationProperties.SetName(button, link.Title);
-        button.Click += async (_, _) => await OpenExternalAsync(resolvedUrl);
+        AutomationProperties.SetName(
+            button,
+            isInternal ? $"在应用内打开：{displayTitle}" : $"打开链接卡片：{displayTitle}");
+        ToolTipService.SetToolTip(button, ZhihuLinkRouter.GetLinkToolTip(resolvedUrl));
+        button.Click += (_, _) => _ = ZhihuLinkRouter.OpenUrlAsync(resolvedUrl);
         return new Border
         {
             Style = Style("FluentCardStyle"),
@@ -1939,7 +2046,9 @@ public sealed class NativeZhihuDocumentRenderer(
 
     private UIElement RenderMath(string tex, string? url, double fontSize)
     {
+        var mathName = $"数学公式：{tex}";
         var host = new Grid { HorizontalAlignment = HorizontalAlignment.Center };
+        AutomationProperties.SetName(host, mathName);
         var fallback = new TextBlock
         {
             Text = tex,
@@ -1949,7 +2058,7 @@ public sealed class NativeZhihuDocumentRenderer(
             IsTextSelectionEnabled = true
         };
         var image = new Image { Stretch = Stretch.Uniform, Visibility = Visibility.Collapsed };
-        AutomationProperties.SetName(image, $"公式 {tex}");
+        AutomationProperties.SetName(image, mathName);
         host.Children.Add(fallback);
         host.Children.Add(image);
         CancellationTokenSource? cancellation = null;
@@ -1986,34 +2095,11 @@ public sealed class NativeZhihuDocumentRenderer(
         return host;
     }
 
-    public static string UnwrapZhihuLink(string url)
-    {
-        if (string.IsNullOrWhiteSpace(url)) return "";
-        if (!Uri.TryCreate(url, UriKind.Absolute, out var uri)) return url;
-        if (!string.Equals(uri.Host, "link.zhihu.com", StringComparison.OrdinalIgnoreCase)) return url;
-        var query = uri.Query.TrimStart('?');
-        foreach (var segment in query.Split('&', StringSplitOptions.RemoveEmptyEntries))
-        {
-            var eq = segment.IndexOf('=');
-            if (eq <= 0) continue;
-            var key = segment[..eq];
-            if (!string.Equals(key, "target", StringComparison.OrdinalIgnoreCase)) continue;
-            var raw = segment[(eq + 1)..].Replace('+', ' ');
-            var decoded = Uri.UnescapeDataString(raw);
-            if (Uri.TryCreate(decoded, UriKind.Absolute, out var targetUri) &&
-                targetUri.Scheme is "http" or "https")
-                return targetUri.AbsoluteUri;
-        }
-        return url;
-    }
+    public static string UnwrapZhihuLink(string url) =>
+        ZhihuLinkParser.Parse(url).NormalizedUrl;
 
-    public static async Task OpenExternalAsync(string url)
-    {
-        var target = UnwrapZhihuLink(url);
-        if (!Uri.TryCreate(target, UriKind.Absolute, out var uri) || uri.Scheme is not ("http" or "https")) return;
-        try { await Windows.System.Launcher.LaunchUriAsync(uri); }
-        catch (Exception ex) { App.Current.MainWindow?.ShowNotice("链接无法打开", ex.Message); }
-    }
+    public static Task OpenExternalAsync(string url) =>
+        ZhihuLinkRouter.OpenExternalBrowserAsync(url);
 
     public static void CopyToClipboard(string text)
     {

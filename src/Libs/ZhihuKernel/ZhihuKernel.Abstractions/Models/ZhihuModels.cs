@@ -261,3 +261,18 @@ public sealed record FootnoteRefInline(
 public sealed record ImageInline(
     string Url,
     string? Alt = null) : ZhihuInline;
+
+public enum ZhihuLinkTargetKind
+{
+    External,
+    Answer,
+    Question,
+    Article,
+    Search
+}
+
+public sealed record ZhihuLinkTarget(
+    ZhihuLinkTargetKind Kind,
+    string IdOrQuery,
+    string? SecondaryId = null,
+    string NormalizedUrl = "");

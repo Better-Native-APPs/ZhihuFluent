@@ -1,6 +1,7 @@
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
+using Microsoft.UI.Xaml.Automation.Peers;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Navigation;
@@ -187,6 +188,12 @@ public sealed partial class ProfilePage : Page
         ContentBusy.Visibility = Visibility.Visible;
         LoadMoreButton.IsEnabled = false;
         LoadMoreButton.Content = "加载更多";
+        AutomationProperties.SetName(ContentBusy, tab switch
+        {
+            "articles" => "正在加载我的文章",
+            "bookmarks" => "正在加载本地收藏",
+            _ => "正在加载我的回答"
+        });
         EmptyContentText.Text = tab switch
         {
             "articles" => "暂无文章",
@@ -219,6 +226,14 @@ public sealed partial class ProfilePage : Page
             _offset += items.Count;
             LoadMoreButton.Visibility = _isEnd ? Visibility.Collapsed : Visibility.Visible;
             EmptyContentText.Visibility = _itemKeys.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+            if (reset)
+            {
+                var tabName = tab switch { "articles" => "我的文章", "bookmarks" => "本地收藏", _ => "我的回答" };
+                AccessibilityAnnouncer.Announce(
+                    ProfileTabs,
+                    _itemKeys.Count == 0 ? $"{tabName}暂无内容" : $"{tabName}已加载 {_itemKeys.Count} 条内容",
+                    "ZhihuFluent.ProfileLoaded");
+            }
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested) { }
         catch (Exception ex)
@@ -254,13 +269,15 @@ public sealed partial class ProfilePage : Page
 
         var webUrl = BuildWebUrl(item, id);
         var body = new StackPanel { Spacing = 8 };
-        body.Children.Add(new TextBlock
+        var titleBlock = new TextBlock
         {
             Text = item.Title,
             Style = (Style)Application.Current.Resources["FeedTitleTextStyle"],
             FontSize = 16,
             LineHeight = 24
-        });
+        };
+        AutomationProperties.SetHeadingLevel(titleBlock, AutomationHeadingLevel.Level3);
+        body.Children.Add(titleBlock);
         if (!string.IsNullOrWhiteSpace(item.Excerpt))
         {
             body.Children.Add(new TextBlock
@@ -305,7 +322,7 @@ public sealed partial class ProfilePage : Page
             CornerRadius = new CornerRadius(10),
             ContextFlyout = flyout
         };
-        AutomationProperties.SetName(open, item.Title);
+        AutomationProperties.SetName(open, $"打开 {item.Title}，{metadata}");
         open.Click += (_, _) =>
         {
             if (item.Kind == ZhihuContentKind.Answer && !string.IsNullOrWhiteSpace(item.QuestionId))
@@ -406,5 +423,6 @@ public sealed partial class ProfilePage : Page
         ProfileNotice.Message = message;
         ProfileNotice.Visibility = Visibility.Visible;
         ProfileNotice.IsOpen = true;
+        AccessibilityAnnouncer.Announce(ProfileNotice, $"{title}：{message}", "ZhihuFluent.ProfileNotice");
     }
 }

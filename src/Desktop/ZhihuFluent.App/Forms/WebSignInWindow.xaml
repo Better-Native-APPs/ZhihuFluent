@@ -4,7 +4,10 @@
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     xmlns:ic="using:FluentIcons.WinUI"
     Title="知乎Fluent · 网页辅助登录">
-    <Grid x:Name="RootGrid" Loaded="RootGrid_Loaded">
+    <Grid x:Name="RootGrid"
+          Loaded="RootGrid_Loaded"
+          AutomationProperties.AutomationId="Window_WebSignIn"
+          AutomationProperties.Name="网页验证登录">
         <Grid.RowDefinitions>
             <RowDefinition Height="44" />
             <RowDefinition Height="Auto" />
@@ -18,8 +21,8 @@
                 <ColumnDefinition Width="Auto" />
             </Grid.ColumnDefinitions>
             <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
-                <Image Source="ms-appx:///Assets/logo.png" Width="20" Height="20" Stretch="Uniform" />
-                <TextBlock Text="知乎Fluent" FontSize="13" FontWeight="SemiBold" VerticalAlignment="Center" />
+                <Image Source="ms-appx:///Assets/logo.png" Width="20" Height="20" Stretch="Uniform" AutomationProperties.AccessibilityView="Raw" />
+                <TextBlock Text="知乎Fluent" FontSize="13" FontWeight="SemiBold" VerticalAlignment="Center" AutomationProperties.AccessibilityView="Raw" />
             </StackPanel>
             <TextBlock x:Name="TitleBarHintText"
                        Grid.Column="1"
@@ -27,31 +30,52 @@
                        FontSize="12"
                        VerticalAlignment="Center"
                        TextTrimming="CharacterEllipsis"
-                       Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-            <Button x:Name="RefreshButton" Grid.Column="2" Padding="10,4" VerticalAlignment="Center" Click="RefreshButton_Click">
+                       Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                       AutomationProperties.LiveSetting="Polite" />
+            <Button x:Name="RefreshButton"
+                    Grid.Column="2"
+                    Padding="10,4"
+                    VerticalAlignment="Center"
+                    Click="RefreshButton_Click"
+                    AutomationProperties.AutomationId="WebSignInRefreshButton"
+                    AutomationProperties.Name="刷新登录页面">
                 <StackPanel Orientation="Horizontal" Spacing="6">
-                    <ic:SymbolIcon Symbol="ArrowClockwise" FontSize="14" />
+                    <ic:SymbolIcon Symbol="ArrowClockwise" FontSize="14" AutomationProperties.AccessibilityView="Raw" />
                     <TextBlock Text="刷新" FontSize="12" />
                 </StackPanel>
             </Button>
         </Grid>
 
-        <InfoBar x:Name="NoticeBar" Grid.Row="1" IsOpen="False" Severity="Informational" Margin="12,0,12,8">
+        <InfoBar x:Name="NoticeBar"
+                 Grid.Row="1"
+                 IsOpen="False"
+                 Severity="Informational"
+                 Margin="12,0,12,8"
+                 AutomationProperties.AutomationId="WebSignInNoticeBar"
+                 AutomationProperties.LiveSetting="Polite">
             <InfoBar.ActionButton>
-                <Button x:Name="RetrySyncButton" Content="重试同步" Visibility="Collapsed" Click="RetrySyncButton_Click" />
+                <Button x:Name="RetrySyncButton"
+                        Content="重试同步"
+                        Visibility="Collapsed"
+                        Click="RetrySyncButton_Click"
+                        AutomationProperties.AutomationId="RetrySyncButton"
+                        AutomationProperties.Name="重试同步登录状态" />
             </InfoBar.ActionButton>
         </InfoBar>
 
         <Grid Grid.Row="2" BorderThickness="0,1,0,0" BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}">
-            <Grid x:Name="WebHost" />
+            <Grid x:Name="WebHost"
+                  AutomationProperties.AutomationId="WebSignInHost"
+                  AutomationProperties.Name="知乎网页登录区域" />
             <Grid x:Name="LoadingOverlay" Background="{ThemeResource SolidBackgroundFillColorBaseBrush}">
                 <StackPanel Spacing="14" HorizontalAlignment="Center" VerticalAlignment="Center" Margin="24">
-                    <ProgressRing Width="32" Height="32" IsActive="True" />
+                    <ProgressRing Width="32" Height="32" IsActive="True" AutomationProperties.Name="正在加载知乎登录页面" />
                     <TextBlock x:Name="LoadingStatusText"
                                Text="正在打开知乎登录页…"
                                TextWrapping="Wrap"
                                TextAlignment="Center"
-                               Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                               Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                               AutomationProperties.LiveSetting="Polite" />
                 </StackPanel>
             </Grid>
         </Grid>

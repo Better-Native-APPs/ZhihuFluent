@@ -8,7 +8,11 @@
     <Window.SystemBackdrop>
         <MicaBackdrop />
     </Window.SystemBackdrop>
-    <Grid x:Name="AppRoot" KeyDown="AppRoot_KeyDown" PointerPressed="AppRoot_PointerPressed">
+    <Grid x:Name="AppRoot"
+          KeyDown="AppRoot_KeyDown"
+          PointerPressed="AppRoot_PointerPressed"
+          AutomationProperties.AutomationId="Window_Main"
+          AutomationProperties.Name="知乎Fluent">
         <Grid.RowDefinitions>
             <RowDefinition Height="48" />
             <RowDefinition Height="*" />
@@ -35,9 +39,11 @@
                         Style="{StaticResource RootChromeBackButtonStyle}"
                         Visibility="Collapsed"
                         Margin="0,0,8,0"
+                        AccessKey="B"
                         Click="TitleBackButton_Click"
                         SizeChanged="AppTitleBar_SizeChanged"
                         ToolTipService.ToolTip="返回 (Esc)"
+                        AutomationProperties.AutomationId="TitleBackButton"
                         AutomationProperties.Name="返回" />
                 <StackPanel Grid.Column="1"
                             Orientation="Horizontal"
@@ -48,11 +54,13 @@
                            Width="22"
                            Height="22"
                            Stretch="Uniform"
-                           VerticalAlignment="Center" />
+                           VerticalAlignment="Center"
+                           AutomationProperties.AccessibilityView="Raw" />
                     <TextBlock Text="知乎Fluent"
                                FontSize="13"
                                FontWeight="SemiBold"
-                               VerticalAlignment="Center" />
+                               VerticalAlignment="Center"
+                               AutomationProperties.AccessibilityView="Raw" />
                 </StackPanel>
                 <AutoSuggestBox x:Name="SearchBox"
                                 Grid.Column="2"
@@ -62,11 +70,13 @@
                                 HorizontalAlignment="Stretch"
                                 VerticalAlignment="Center"
                                 Margin="0,0,12,0"
+                                AccessKey="S"
                                 PlaceholderText="搜索知乎，发现好问题"
                                 QueryIcon="Find"
                                 TextChanged="SearchBox_TextChanged"
                                 QuerySubmitted="SearchBox_QuerySubmitted"
                                 SizeChanged="AppTitleBar_SizeChanged"
+                                AutomationProperties.AutomationId="SearchBox"
                                 AutomationProperties.Name="搜索知乎" />
                 <Button x:Name="AccountButton"
                         Grid.Column="3"
@@ -77,12 +87,14 @@
                         VerticalAlignment="Center"
                         SizeChanged="AppTitleBar_SizeChanged"
                         ToolTipService.ToolTip="我的账号"
+                        AutomationProperties.AutomationId="AccountButton"
                         AutomationProperties.Name="我的账号">
                     <PersonPicture x:Name="AccountAvatar"
                                    Width="28"
                                    Height="28"
                                    CornerRadius="16"
-                                   DisplayName="知乎用户" />
+                                   DisplayName="知乎用户"
+                                   AutomationProperties.AccessibilityView="Raw" />
                     <Button.Flyout>
                         <MenuFlyout x:Name="AccountMenuFlyout"
                                     Placement="BottomEdgeAlignedRight"
@@ -108,7 +120,8 @@
                                                                Width="48"
                                                                Height="48"
                                                                VerticalAlignment="Top"
-                                                               DisplayName="知乎用户" />
+                                                               DisplayName="知乎用户"
+                                                               AutomationProperties.AccessibilityView="Raw" />
                                                 <StackPanel Grid.Column="1"
                                                             VerticalAlignment="Center"
                                                             Spacing="2">
@@ -128,7 +141,9 @@
                                                                      FontSize="12"
                                                                      Margin="-4,2,0,0"
                                                                      Padding="4,2"
-                                                                     Click="AccountCardSignOut_Click" />
+                                                                     Click="AccountCardSignOut_Click"
+                                                                     AutomationProperties.AutomationId="FlyoutSignOutButton"
+                                                                     AutomationProperties.Name="退出登录" />
                                                 </StackPanel>
                                             </Grid>
                                             <Border Grid.Row="1"
@@ -181,40 +196,64 @@
                                 </MenuFlyoutItem.Template>
                             </MenuFlyoutItem>
                             <MenuFlyoutSeparator />
-                            <MenuFlyoutItem Text="个人主页" Click="MenuProfile_Click">
+                            <MenuFlyoutItem Text="个人主页"
+                                            Click="MenuProfile_Click"
+                                            AutomationProperties.AutomationId="Menu_Profile"
+                                            AutomationProperties.Name="个人主页">
                                 <MenuFlyoutItem.Icon>
-                                    <icons:SymbolIcon Symbol="Person" />
+                                    <icons:SymbolIcon Symbol="Person" AutomationProperties.AccessibilityView="Raw" />
                                 </MenuFlyoutItem.Icon>
                             </MenuFlyoutItem>
-                            <MenuFlyoutItem x:Name="MenuAnswersItem" Text="我的回答" Click="MenuAnswers_Click">
+                            <MenuFlyoutItem x:Name="MenuAnswersItem"
+                                            Text="我的回答"
+                                            Click="MenuAnswers_Click"
+                                            AutomationProperties.AutomationId="Menu_Answers"
+                                            AutomationProperties.Name="我的回答">
                                 <MenuFlyoutItem.Icon>
-                                    <icons:SymbolIcon Symbol="DocumentText" />
+                                    <icons:SymbolIcon Symbol="DocumentText" AutomationProperties.AccessibilityView="Raw" />
                                 </MenuFlyoutItem.Icon>
                             </MenuFlyoutItem>
-                            <MenuFlyoutItem x:Name="MenuArticlesItem" Text="我的文章" Click="MenuArticles_Click">
+                            <MenuFlyoutItem x:Name="MenuArticlesItem"
+                                            Text="我的文章"
+                                            Click="MenuArticles_Click"
+                                            AutomationProperties.AutomationId="Menu_Articles"
+                                            AutomationProperties.Name="我的文章">
                                 <MenuFlyoutItem.Icon>
-                                    <icons:SymbolIcon Symbol="BookOpen" />
+                                    <icons:SymbolIcon Symbol="BookOpen" AutomationProperties.AccessibilityView="Raw" />
                                 </MenuFlyoutItem.Icon>
                             </MenuFlyoutItem>
-                            <MenuFlyoutItem x:Name="MenuFollowingItem" Text="我的关注" Click="MenuFollowing_Click">
+                            <MenuFlyoutItem x:Name="MenuFollowingItem"
+                                            Text="我的关注"
+                                            Click="MenuFollowing_Click"
+                                            AutomationProperties.AutomationId="Menu_Following"
+                                            AutomationProperties.Name="我的关注">
                                 <MenuFlyoutItem.Icon>
-                                    <icons:SymbolIcon Symbol="People" />
+                                    <icons:SymbolIcon Symbol="People" AutomationProperties.AccessibilityView="Raw" />
                                 </MenuFlyoutItem.Icon>
                             </MenuFlyoutItem>
-                            <MenuFlyoutItem Text="我的收藏" Click="MenuCollections_Click">
+                            <MenuFlyoutItem Text="我的收藏"
+                                            Click="MenuCollections_Click"
+                                            AutomationProperties.AutomationId="Menu_Collections"
+                                            AutomationProperties.Name="我的收藏">
                                 <MenuFlyoutItem.Icon>
-                                    <icons:SymbolIcon Symbol="Bookmark" />
+                                    <icons:SymbolIcon Symbol="Bookmark" AutomationProperties.AccessibilityView="Raw" />
                                 </MenuFlyoutItem.Icon>
                             </MenuFlyoutItem>
-                            <MenuFlyoutItem Text="浏览历史" Click="MenuHistory_Click">
+                            <MenuFlyoutItem Text="浏览历史"
+                                            Click="MenuHistory_Click"
+                                            AutomationProperties.AutomationId="Menu_History"
+                                            AutomationProperties.Name="浏览历史">
                                 <MenuFlyoutItem.Icon>
-                                    <icons:SymbolIcon Symbol="History" />
+                                    <icons:SymbolIcon Symbol="History" AutomationProperties.AccessibilityView="Raw" />
                                 </MenuFlyoutItem.Icon>
                             </MenuFlyoutItem>
                             <MenuFlyoutSeparator />
-                            <MenuFlyoutItem Text="设置" Click="MenuSettings_Click">
+                            <MenuFlyoutItem Text="设置"
+                                            Click="MenuSettings_Click"
+                                            AutomationProperties.AutomationId="Menu_Settings"
+                                            AutomationProperties.Name="设置">
                                 <MenuFlyoutItem.Icon>
-                                    <icons:SymbolIcon Symbol="Settings" />
+                                    <icons:SymbolIcon Symbol="Settings" AutomationProperties.AccessibilityView="Raw" />
                                 </MenuFlyoutItem.Icon>
                             </MenuFlyoutItem>
                         </MenuFlyout>
@@ -230,31 +269,48 @@
                         SelectionFollowsFocus="Disabled"
                         Style="{StaticResource NavigationViewStoreStyle}"
                         SelectionChanged="NavView_SelectionChanged"
-                        ItemInvoked="NavView_ItemInvoked">
+                        ItemInvoked="NavView_ItemInvoked"
+                        AutomationProperties.AutomationId="MainNavView"
+                        AutomationProperties.Name="主导航">
             <NavigationView.MenuItems>
-                <NavigationViewItem Content="推荐" Tag="recommend">
+                <NavigationViewItem Content="推荐"
+                                    Tag="recommend"
+                                    AutomationProperties.AutomationId="Nav_Recommend"
+                                    AutomationProperties.Name="推荐">
                     <NavigationViewItem.Icon>
-                        <icons:SymbolIcon Symbol="Home" />
+                        <icons:SymbolIcon Symbol="Home" AutomationProperties.AccessibilityView="Raw" />
                     </NavigationViewItem.Icon>
                 </NavigationViewItem>
-                <NavigationViewItem Content="热榜" Tag="hot">
+                <NavigationViewItem Content="热榜"
+                                    Tag="hot"
+                                    AutomationProperties.AutomationId="Nav_Hot"
+                                    AutomationProperties.Name="热榜">
                     <NavigationViewItem.Icon>
-                        <icons:SymbolIcon Symbol="Fire" />
+                        <icons:SymbolIcon Symbol="Fire" AutomationProperties.AccessibilityView="Raw" />
                     </NavigationViewItem.Icon>
                 </NavigationViewItem>
-                <NavigationViewItem Content="关注" Tag="following">
+                <NavigationViewItem Content="关注"
+                                    Tag="following"
+                                    AutomationProperties.AutomationId="Nav_Following"
+                                    AutomationProperties.Name="关注">
                     <NavigationViewItem.Icon>
-                        <icons:SymbolIcon Symbol="People" />
+                        <icons:SymbolIcon Symbol="People" AutomationProperties.AccessibilityView="Raw" />
                     </NavigationViewItem.Icon>
                 </NavigationViewItem>
-                <NavigationViewItem Content="收藏" Tag="collections">
+                <NavigationViewItem Content="收藏"
+                                    Tag="collections"
+                                    AutomationProperties.AutomationId="Nav_Collections"
+                                    AutomationProperties.Name="收藏">
                     <NavigationViewItem.Icon>
-                        <icons:SymbolIcon Symbol="Bookmark" />
+                        <icons:SymbolIcon Symbol="Bookmark" AutomationProperties.AccessibilityView="Raw" />
                     </NavigationViewItem.Icon>
                 </NavigationViewItem>
-                <NavigationViewItem Content="历史" Tag="history">
+                <NavigationViewItem Content="历史"
+                                    Tag="history"
+                                    AutomationProperties.AutomationId="Nav_History"
+                                    AutomationProperties.Name="历史">
                     <NavigationViewItem.Icon>
-                        <icons:SymbolIcon Symbol="History" />
+                        <icons:SymbolIcon Symbol="History" AutomationProperties.AccessibilityView="Raw" />
                     </NavigationViewItem.Icon>
                 </NavigationViewItem>
             </NavigationView.MenuItems>
@@ -262,14 +318,19 @@
                 <NavigationViewItem x:Name="NavNotifications"
                                     Content="消息"
                                     Tag="notifications"
-                                    dev:StoreNavigationViewItemAttach.ShowNotificationDot="False">
+                                    dev:StoreNavigationViewItemAttach.ShowNotificationDot="False"
+                                    AutomationProperties.AutomationId="Nav_Notifications"
+                                    AutomationProperties.Name="消息">
                     <NavigationViewItem.Icon>
-                        <icons:SymbolIcon Symbol="Alert" />
+                        <icons:SymbolIcon Symbol="Alert" AutomationProperties.AccessibilityView="Raw" />
                     </NavigationViewItem.Icon>
                 </NavigationViewItem>
-                <NavigationViewItem Content="设置" Tag="settings">
+                <NavigationViewItem Content="设置"
+                                    Tag="settings"
+                                    AutomationProperties.AutomationId="Nav_Settings"
+                                    AutomationProperties.Name="设置">
                     <NavigationViewItem.Icon>
-                        <icons:SymbolIcon Symbol="Settings" />
+                        <icons:SymbolIcon Symbol="Settings" AutomationProperties.AccessibilityView="Raw" />
                     </NavigationViewItem.Icon>
                 </NavigationViewItem>
             </NavigationView.FooterMenuItems>
@@ -283,8 +344,14 @@
                          Visibility="Collapsed"
                          Severity="Informational"
                          Margin="16,8,16,0"
-                         Closed="WindowNotice_Closed" />
-                <Frame x:Name="ContentFrame" Grid.Row="1" Background="Transparent" Navigated="ContentFrame_Navigated" />
+                         Closed="WindowNotice_Closed"
+                         AutomationProperties.AutomationId="WindowNotice"
+                         AutomationProperties.LiveSetting="Polite" />
+                <Frame x:Name="ContentFrame"
+                       Grid.Row="1"
+                       Background="Transparent"
+                       Navigated="ContentFrame_Navigated"
+                       AutomationProperties.AutomationId="ContentFrame" />
             </Grid>
         </NavigationView>
     </Grid>

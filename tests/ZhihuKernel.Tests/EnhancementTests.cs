@@ -1248,6 +1248,96 @@ public sealed class EnhancementTests
         }
     }
 
+    [Fact]
+    public void LinkParserClassifiesZhihuAnswerQuestionArticleSearchAndUnwrapsRedirects()
+    {
+        var fullAnswer = ZhihuLinkParser.Parse("https://www.zhihu.com/question/12345/answer/67890?utm_id=1#section");
+        Assert.Equal(ZhihuLinkTargetKind.Answer, fullAnswer.Kind);
+        Assert.Equal("67890", fullAnswer.IdOrQuery);
+        Assert.Equal("12345", fullAnswer.SecondaryId);
+
+        var shortAnswer = ZhihuLinkParser.Parse("https://m.zhihu.com/answer/67890");
+        Assert.Equal(ZhihuLinkTargetKind.Answer, shortAnswer.Kind);
+        Assert.Equal("67890", shortAnswer.IdOrQuery);
+        Assert.Null(shortAnswer.SecondaryId);
+
+        var question = ZhihuLinkParser.Parse("https://www.zhihu.com/question/12345");
+        Assert.Equal(ZhihuLinkTargetKind.Question, question.Kind);
+        Assert.Equal("12345", question.IdOrQuery);
+        Assert.Null(question.SecondaryId);
+
+        var questionAnswersSuffix = ZhihuLinkParser.Parse("https://zhihu.com/question/12345/answers/updated?sort=created");
+        Assert.Equal(ZhihuLinkTargetKind.Question, questionAnswersSuffix.Kind);
+        Assert.Equal("12345", questionAnswersSuffix.IdOrQuery);
+
+        var zhuanlanArticle = ZhihuLinkParser.Parse("https://zhuanlan.zhihu.com/p/99887766");
+        Assert.Equal(ZhihuLinkTargetKind.Article, zhuanlanArticle.Kind);
+        Assert.Equal("99887766", zhuanlanArticle.IdOrQuery);
+
+        var mainHostArticle = ZhihuLinkParser.Parse("https://www.zhihu.com/p/99887766?utm_source=test");
+        Assert.Equal(ZhihuLinkTargetKind.Article, mainHostArticle.Kind);
+        Assert.Equal("99887766", mainHostArticle.IdOrQuery);
+
+        var wrappedArticle = ZhihuLinkParser.Parse(
+            "https://link.zhihu.com/?target=https%3A%2F%2Fzhuanlan.zhihu.com%2Fp%2F99887766");
+        Assert.Equal(ZhihuLinkTargetKind.Article, wrappedArticle.Kind);
+        Assert.Equal("99887766", wrappedArticle.IdOrQuery);
+        Assert.Equal("https://zhuanlan.zhihu.com/p/99887766", wrappedArticle.NormalizedUrl);
+
+        var doubleWrappedArticle = ZhihuLinkParser.Parse(
+            "https://link.zhihu.com/?target=https%3A%2F%2Flink.zhihu.com%2F%3Ftarget%3Dhttps%253A%252F%252Fzhuanlan.zhihu.com%252Fp%252F99887766");
+        Assert.Equal(ZhihuLinkTargetKind.Article, doubleWrappedArticle.Kind);
+        Assert.Equal("99887766", doubleWrappedArticle.IdOrQuery);
+        Assert.Equal("https://zhuanlan.zhihu.com/p/99887766", doubleWrappedArticle.NormalizedUrl);
+
+        var wrappedExternal = ZhihuLinkParser.Parse(
+            "https://link.zhihu.com/?target=https%3A%2F%2Fgithub.com%2Fmicrosoft%2Fterminal");
+        Assert.Equal(ZhihuLinkTargetKind.External, wrappedExternal.Kind);
+        Assert.Equal("https://github.com/microsoft/terminal", wrappedExternal.IdOrQuery);
+        Assert.Equal("https://github.com/microsoft/terminal", wrappedExternal.NormalizedUrl);
+
+        var search = ZhihuLinkParser.Parse("https://www.zhihu.com/search?type=content&q=WinUI3");
+        Assert.Equal(ZhihuLinkTargetKind.Search, search.Kind);
+        Assert.Equal("WinUI3", search.IdOrQuery);
+
+        var searchWithSpaces = ZhihuLinkParser.Parse("https://m.zhihu.com/search?q=WinUI+3%20Fluent");
+        Assert.Equal(ZhihuLinkTargetKind.Search, searchWithSpaces.Kind);
+        Assert.Equal("WinUI 3 Fluent", searchWithSpaces.IdOrQuery);
+    }
+
+    [Theory]
+    [InlineData("  //www.zhihu.com/question/12345/answer/67890  ", ZhihuLinkTargetKind.Answer, "67890", "12345")]
+    [InlineData("/question/12345", ZhihuLinkTargetKind.Question, "12345", null)]
+    [InlineData("/p/99887766", ZhihuLinkTargetKind.Article, "99887766", null)]
+    public void LinkParserHandlesRelativeUrlsAndWhitespace(
+        string rawUrl,
+        ZhihuLinkTargetKind expectedKind,
+        string expectedId,
+        string? expectedSecondaryId)
+    {
+        var parsed = ZhihuLinkParser.Parse(rawUrl);
+        Assert.Equal(expectedKind, parsed.Kind);
+        Assert.Equal(expectedId, parsed.IdOrQuery);
+        Assert.Equal(expectedSecondaryId, parsed.SecondaryId);
+    }
+
+    [Theory]
+    [InlineData("https://www.zhihu.com/people/demo-user")]
+    [InlineData("https://www.zhihu.com/topic/19550517/hot")]
+    [InlineData("https://www.zhihu.com/zvideo/123456789")]
+    [InlineData("https://www.zhihu.com/pin/123456789")]
+    [InlineData("https://www.zhihu.com/search?type=content&q=%20%20")]
+    [InlineData("https://www.zhihu.com/question/waiting")]
+    [InlineData("https://example.com/question/12345/answer/67890")]
+    [InlineData("javascript:alert(1)")]
+    [InlineData("")]
+    [InlineData(null)]
+    public void LinkParserTreatsUnsupportedOrInvalidUrlsAsExternal(string? rawUrl)
+    {
+        var parsed = ZhihuLinkParser.Parse(rawUrl);
+        Assert.Equal(ZhihuLinkTargetKind.External, parsed.Kind);
+    }
+
     private static ZhihuHttpSession CreateSession(out TestHttpHandler handler, params string[] responses)
     {
         var cookies = new CookieContainer();

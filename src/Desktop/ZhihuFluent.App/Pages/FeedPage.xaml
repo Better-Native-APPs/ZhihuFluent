@@ -3,7 +3,9 @@
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     xmlns:controls="using:ZhihuFluent.App.Controls"
-    xmlns:icons="using:FluentIcons.WinUI">
+    xmlns:icons="using:FluentIcons.WinUI"
+    AutomationProperties.AutomationId="Page_Feed"
+    AutomationProperties.Name="信息流">
     <Grid x:Name="FeedRoot" KeyDown="FeedRoot_KeyDown" SizeChanged="FeedRoot_SizeChanged">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
@@ -11,10 +13,12 @@
         </Grid.RowDefinitions>
         <Border x:Name="FeedNoticeHost" Padding="24,12,24,0" Visibility="Collapsed">
             <InfoBar x:Name="FeedNotice" IsOpen="False" Severity="Warning" MaxWidth="960"
-                     HorizontalAlignment="Center" Closed="FeedNotice_Closed">
+                     HorizontalAlignment="Center" Closed="FeedNotice_Closed"
+                     AutomationProperties.AutomationId="FeedNotice"
+                     AutomationProperties.LiveSetting="Polite">
                 <StackPanel x:Name="FeedRecoveryActions" Orientation="Horizontal" Spacing="8" Visibility="Collapsed">
-                    <Button Content="重试" CornerRadius="4" Click="RefreshFeed_Click" />
-                    <Button x:Name="FeedSignInButton" Content="重新登录" CornerRadius="4" Visibility="Collapsed" Click="FeedSignIn_Click" />
+                    <Button Content="重试" CornerRadius="4" Click="RefreshFeed_Click" AutomationProperties.Name="重试加载内容" />
+                    <Button x:Name="FeedSignInButton" Content="重新登录" CornerRadius="4" Visibility="Collapsed" Click="FeedSignIn_Click" AutomationProperties.Name="重新登录" />
                 </StackPanel>
             </InfoBar>
         </Border>
@@ -33,10 +37,13 @@
                                 <ColumnDefinition Width="Auto" />
                             </Grid.ColumnDefinitions>
                             <TextBlock x:Name="FeedTitle" Text="推荐" Style="{StaticResource SubtitleTextBlockStyle}"
-                                       VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                                       VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
+                                       AutomationProperties.HeadingLevel="Level1"
+                                       AutomationProperties.LiveSetting="Polite" />
                             <ComboBox x:Name="CollectionPicker" Grid.Column="1" MinWidth="200" MaxWidth="320"
                                       CornerRadius="4"
                                       Visibility="Collapsed" SelectionChanged="CollectionPicker_SelectionChanged"
+                                      AutomationProperties.AutomationId="CollectionPicker"
                                       AutomationProperties.Name="选择收藏夹" />
                             <Button x:Name="ClearHistoryButton"
                                     Grid.Column="1"
@@ -44,15 +51,17 @@
                                     CornerRadius="4"
                                     Visibility="Collapsed"
                                     Click="ClearHistory_Click"
+                                    AutomationProperties.AutomationId="ClearHistoryButton"
                                     AutomationProperties.Name="清空浏览历史">
                                 <StackPanel Orientation="Horizontal" Spacing="6">
-                                    <icons:SymbolIcon Symbol="Delete" FontSize="14" VerticalAlignment="Center" />
+                                    <icons:SymbolIcon Symbol="Delete" FontSize="14" VerticalAlignment="Center" AutomationProperties.AccessibilityView="Raw" />
                                     <TextBlock Text="清空历史" FontSize="13" VerticalAlignment="Center" />
                                 </StackPanel>
                             </Button>
                         </Grid>
                         <ProgressRing x:Name="FeedBusy" IsActive="False" Width="28" Height="28"
-                                      HorizontalAlignment="Center" Margin="0,32" Visibility="Collapsed" />
+                                      HorizontalAlignment="Center" Margin="0,32" Visibility="Collapsed"
+                                      AutomationProperties.Name="正在加载推荐内容" />
                         <StackPanel x:Name="FeedCards" Spacing="12">
                             <StackPanel.ChildrenTransitions>
                                 <TransitionCollection>
@@ -63,12 +72,16 @@
                         </StackPanel>
                         <TextBlock x:Name="EmptyFeed" Text="暂时没有内容，试试点击右下角刷新或切换热榜" TextWrapping="Wrap"
                                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                                   HorizontalAlignment="Center" Margin="0,36" Visibility="Collapsed" />
+                                   HorizontalAlignment="Center" Margin="0,36" Visibility="Collapsed"
+                                   AutomationProperties.LiveSetting="Polite" />
                         <ProgressRing x:Name="MoreFeedBusy" IsActive="False" Width="22" Height="22"
-                                      HorizontalAlignment="Center" Margin="0,8" Visibility="Collapsed" />
+                                      HorizontalAlignment="Center" Margin="0,8" Visibility="Collapsed"
+                                      AutomationProperties.Name="正在加载更多内容" />
                         <Button x:Name="FeedRetryButton" Content="加载失败，点击重试"
                                 Style="{StaticResource FluentSubtleButtonStyle}"
-                                HorizontalAlignment="Center" Click="RetryFeed_Click" Visibility="Collapsed" />
+                                HorizontalAlignment="Center" Click="RetryFeed_Click" Visibility="Collapsed"
+                                AutomationProperties.AutomationId="FeedRetryButton"
+                                AutomationProperties.Name="加载失败，点击重试" />
                     </StackPanel>
                 </Grid>
             </ScrollViewer>
@@ -96,32 +109,36 @@
                                                   IconVariant="Filled"
                                                   FontSize="16"
                                                   Foreground="#FF6A2B"
-                                                  VerticalAlignment="Center" />
+                                                  VerticalAlignment="Center"
+                                                  AutomationProperties.AccessibilityView="Raw" />
                                 <TextBlock Grid.Column="1"
                                            Text="知乎热榜"
                                            FontSize="15"
                                            FontWeight="SemiBold"
-                                           VerticalAlignment="Center" />
+                                           VerticalAlignment="Center"
+                                           AutomationProperties.HeadingLevel="Level2" />
                                 <Button Grid.Column="2"
                                         Style="{StaticResource FluentSubtleButtonStyle}"
                                         Padding="6,3"
                                         CornerRadius="4"
                                         Click="SidebarViewAllHot_Click"
+                                        AutomationProperties.AutomationId="SidebarViewAllHotButton"
                                         AutomationProperties.Name="查看全部热榜">
                                     <StackPanel Orientation="Horizontal" Spacing="2">
                                         <TextBlock Text="全部热榜" FontSize="12" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" VerticalAlignment="Center" />
-                                        <icons:SymbolIcon Symbol="ChevronRight" FontSize="11" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" VerticalAlignment="Center" />
+                                        <icons:SymbolIcon Symbol="ChevronRight" FontSize="11" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" VerticalAlignment="Center" AutomationProperties.AccessibilityView="Raw" />
                                     </StackPanel>
                                 </Button>
                             </Grid>
-                            <Border Height="1" Background="{ThemeResource DividerStrokeColorDefaultBrush}" Opacity="0.7" />
+                            <Border Height="1" Background="{ThemeResource DividerStrokeColorDefaultBrush}" Opacity="0.7" AutomationProperties.AccessibilityView="Raw" />
                             <ProgressRing x:Name="SidebarHotBusy"
                                           Width="22"
                                           Height="22"
                                           IsActive="False"
                                           HorizontalAlignment="Center"
                                           Margin="0,16"
-                                          Visibility="Collapsed" />
+                                          Visibility="Collapsed"
+                                          AutomationProperties.Name="正在加载知乎热榜" />
                             <StackPanel x:Name="SidebarHotList" Spacing="2" />
                             <TextBlock x:Name="SidebarHotEmpty"
                                        Text="热榜暂不可用"
@@ -129,7 +146,8 @@
                                        Foreground="{ThemeResource TextFillColorTertiaryBrush}"
                                        HorizontalAlignment="Center"
                                        Margin="0,10"
-                                       Visibility="Collapsed" />
+                                       Visibility="Collapsed"
+                                       AutomationProperties.LiveSetting="Polite" />
                         </StackPanel>
                     </Border>
 
@@ -148,26 +166,29 @@
                                                   IconVariant="Filled"
                                                   FontSize="15"
                                                   Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}"
-                                                  VerticalAlignment="Center" />
+                                                  VerticalAlignment="Center"
+                                                  AutomationProperties.AccessibilityView="Raw" />
                                 <TextBlock x:Name="SidebarBookmarksTitle"
                                            Grid.Column="1"
                                            Text="本地收藏"
                                            FontSize="14"
                                            FontWeight="SemiBold"
-                                           VerticalAlignment="Center" />
+                                           VerticalAlignment="Center"
+                                           AutomationProperties.HeadingLevel="Level2" />
                                 <Button Grid.Column="2"
                                         Style="{StaticResource FluentSubtleButtonStyle}"
                                         Padding="6,3"
                                         CornerRadius="4"
                                         Click="SidebarViewCollections_Click"
+                                        AutomationProperties.AutomationId="SidebarViewCollectionsButton"
                                         AutomationProperties.Name="打开收藏夹">
                                     <StackPanel Orientation="Horizontal" Spacing="2">
                                         <TextBlock Text="全部" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}" VerticalAlignment="Center" />
-                                        <icons:SymbolIcon Symbol="ChevronRight" FontSize="11" Foreground="{ThemeResource TextFillColorSecondaryBrush}" VerticalAlignment="Center" />
+                                        <icons:SymbolIcon Symbol="ChevronRight" FontSize="11" Foreground="{ThemeResource TextFillColorSecondaryBrush}" VerticalAlignment="Center" AutomationProperties.AccessibilityView="Raw" />
                                     </StackPanel>
                                 </Button>
                             </Grid>
-                            <Border Height="1" Background="{ThemeResource DividerStrokeColorDefaultBrush}" Opacity="0.7" />
+                            <Border Height="1" Background="{ThemeResource DividerStrokeColorDefaultBrush}" Opacity="0.7" AutomationProperties.AccessibilityView="Raw" />
                             <StackPanel x:Name="SidebarBookmarksList" Spacing="2" />
                         </StackPanel>
                     </Border>
@@ -191,11 +212,12 @@
                     Visibility="Collapsed"
                     Click="BackToTop_Click"
                     ToolTipService.ToolTip="回到顶部"
+                    AutomationProperties.AutomationId="FeedBackToTopButton"
                     AutomationProperties.Name="回到顶部">
                 <Button.Shadow>
                     <ThemeShadow x:Name="BackToTopShadow" />
                 </Button.Shadow>
-                <icons:SymbolIcon Symbol="ArrowUp" FontSize="18" />
+                <icons:SymbolIcon Symbol="ArrowUp" FontSize="18" AutomationProperties.AccessibilityView="Raw" />
             </Button>
             <Button x:Name="PageRefreshButton"
                     Style="{StaticResource FloatingAccentFabButtonStyle}"
@@ -203,25 +225,31 @@
                     HorizontalAlignment="Right"
                     Translation="0,0,16"
                     ToolTipService.ToolTip="刷新 (F5)"
+                    AutomationProperties.AutomationId="FeedRefreshButton"
                     AutomationProperties.Name="刷新">
                 <Button.Shadow>
                     <ThemeShadow x:Name="RefreshFabShadow" />
                 </Button.Shadow>
                 <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
-                    <icons:SymbolIcon Symbol="ArrowClockwise" FontSize="18" VerticalAlignment="Center" />
+                    <icons:SymbolIcon Symbol="ArrowClockwise" FontSize="18" VerticalAlignment="Center" AutomationProperties.AccessibilityView="Raw" />
                     <TextBlock Text="刷新" FontSize="14" FontWeight="SemiBold" VerticalAlignment="Center" />
                 </StackPanel>
             </Button>
         </StackPanel>
 
         <Grid x:Name="CommentsOverlay" Grid.RowSpan="2" Visibility="Collapsed">
-            <Border x:Name="CommentsScrim" Background="{ThemeResource SmokeFillColorDefaultBrush}" Tapped="CommentsScrim_Tapped" />
+            <Border x:Name="CommentsScrim"
+                    Background="{ThemeResource SmokeFillColorDefaultBrush}"
+                    Tapped="CommentsScrim_Tapped"
+                    AutomationProperties.AccessibilityView="Raw" />
             <Border x:Name="CommentsSheetHost"
                     Background="{ThemeResource AcrylicBackgroundFillColorDefaultBrush}"
                     BorderBrush="{ThemeResource SurfaceStrokeColorFlyoutBrush}"
                     BorderThickness="1"
                     CornerRadius="8"
-                    Translation="0,0,32">
+                    Translation="0,0,32"
+                    AutomationProperties.AutomationId="FeedCommentsDialog"
+                    AutomationProperties.Name="评论窗口">
                 <Border.Shadow>
                     <ThemeShadow />
                 </Border.Shadow>

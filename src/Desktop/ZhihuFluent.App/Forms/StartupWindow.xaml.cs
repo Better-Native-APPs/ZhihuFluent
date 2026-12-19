@@ -5,6 +5,7 @@ using FluentSymbol = FluentIcons.Common.Symbol;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
@@ -166,6 +167,7 @@ public sealed partial class StartupWindow : Window
             if (_closed) return;
             if (user is not null)
             {
+                AccessibilityAnnouncer.Announce(StartupRoot, $"登录状态已恢复，欢迎回来 {user.Name}", "ZhihuFluent.SignInComplete");
                 Authenticated?.Invoke(this, user);
                 return;
             }
@@ -179,6 +181,7 @@ public sealed partial class StartupWindow : Window
             RestoreStatus.Text = "暂时无法连接到知乎，已保留本地登录状态。";
             RestoreNotice.Message = ex.Message;
             RestoreNotice.IsOpen = true;
+            AccessibilityAnnouncer.Announce(RestoreStatus, $"{RestoreStatus.Text} {ex.Message}", "ZhihuFluent.RestoreError");
         }
     }
 
@@ -232,6 +235,7 @@ public sealed partial class StartupWindow : Window
         PasswordFieldsPanel.Visibility = _isSmsMode ? Visibility.Collapsed : Visibility.Visible;
         SmsFieldsPanel.Visibility = _isSmsMode ? Visibility.Visible : Visibility.Collapsed;
         ClearMessage();
+        AccessibilityAnnouncer.Announce(ModeSelector, _isSmsMode ? "已切换到短信登录" : "已切换到密码登录", "ZhihuFluent.SignInMode");
     }
 
     private void AccountBox_KeyDown(object sender, KeyRoutedEventArgs args)
@@ -395,6 +399,7 @@ public sealed partial class StartupWindow : Window
 
             if (_closed || cts.IsCancellationRequested) return;
             StopQrFlow();
+            AccessibilityAnnouncer.Announce(StartupRoot, $"登录成功，欢迎回来 {user.Name}", "ZhihuFluent.SignInComplete");
             Authenticated?.Invoke(this, user);
         }
         catch (OperationCanceledException) when (cts.IsCancellationRequested || _closed) { }
@@ -486,6 +491,7 @@ public sealed partial class StartupWindow : Window
             if (initialPoll.Status == QrScanStatus.Confirmed && initialPoll.User is not null)
             {
                 StopQrFlow();
+                AccessibilityAnnouncer.Announce(StartupRoot, $"扫码登录成功，欢迎回来 {initialPoll.User.Name}", "ZhihuFluent.SignInComplete");
                 Authenticated?.Invoke(this, initialPoll.User);
                 return;
             }
@@ -573,6 +579,7 @@ public sealed partial class StartupWindow : Window
                     break;
                 case QrScanStatus.Confirmed when poll.User is not null:
                     StopQrFlow();
+                    AccessibilityAnnouncer.Announce(StartupRoot, $"扫码登录成功，欢迎回来 {poll.User.Name}", "ZhihuFluent.SignInComplete");
                     Authenticated?.Invoke(this, poll.User);
                     return;
                 case QrScanStatus.Expired:
@@ -602,7 +609,9 @@ public sealed partial class StartupWindow : Window
         QrMaskIcon.Symbol = symbol;
         QrMaskText.Text = text;
         QrMaskActionButton.Content = actionText;
+        AutomationProperties.SetName(QrMaskActionButton, actionText);
         QrMaskContainer.Visibility = Visibility.Visible;
+        AccessibilityAnnouncer.Announce(QrMaskText, text, "ZhihuFluent.QrStatus");
     }
 
     private void StopQrFlow()
@@ -676,6 +685,7 @@ public sealed partial class StartupWindow : Window
     private void OnWebSignInAuthenticated(object? sender, ZhihuUser user)
     {
         if (_closed) return;
+        AccessibilityAnnouncer.Announce(StartupRoot, $"网页验证登录成功，欢迎回来 {user.Name}", "ZhihuFluent.SignInComplete");
         Authenticated?.Invoke(this, user);
     }
 
@@ -720,6 +730,7 @@ public sealed partial class StartupWindow : Window
         SignInMessageBar.Severity = severity;
         SignInMessageActionButton.Visibility = showWebAction ? Visibility.Visible : Visibility.Collapsed;
         SignInMessageBar.IsOpen = true;
+        AccessibilityAnnouncer.Announce(SignInMessageBar, message, "ZhihuFluent.SignInMessage");
     }
 
     private void ClearMessage()
@@ -741,6 +752,7 @@ public sealed partial class StartupWindow : Window
         _smsCooldownSeconds = 60;
         SendSmsButton.IsEnabled = false;
         SendSmsButton.Content = $"{_smsCooldownSeconds}s 后重试";
+        AutomationProperties.SetName(SendSmsButton, $"{_smsCooldownSeconds} 秒后可重新获取短信验证码");
         _smsCountdownTimer ??= CreateSmsCooldownTimer();
         _smsCountdownTimer.Start();
     }
@@ -756,11 +768,13 @@ public sealed partial class StartupWindow : Window
             {
                 timer.Stop();
                 SendSmsButton.Content = "获取验证码";
+                AutomationProperties.SetName(SendSmsButton, "获取短信验证码");
                 SendSmsButton.IsEnabled = !_isBusy;
             }
             else
             {
                 SendSmsButton.Content = $"{_smsCooldownSeconds}s 后重试";
+                AutomationProperties.SetName(SendSmsButton, $"{_smsCooldownSeconds} 秒后可重新获取短信验证码");
             }
         };
         return timer;

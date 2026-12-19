@@ -361,8 +361,11 @@ public sealed partial class SettingsPage : Page
         }
     }
 
-    private void TestNotification_Click(object sender, RoutedEventArgs args) =>
+    private void TestNotification_Click(object sender, RoutedEventArgs args)
+    {
         App.Services.GetRequiredService<WindowsNotificationService>().SendTestNotification();
+        AccessibilityAnnouncer.Announce(this, "已发送测试通知", "ZhihuFluent.TestNotification");
+    }
 
     private void SettingsNotice_Closed(InfoBar sender, InfoBarClosedEventArgs args)
     {
@@ -382,5 +385,6 @@ public sealed partial class SettingsPage : Page
         SettingsNotice.Message = message;
         SettingsNotice.Visibility = Visibility.Visible;
         SettingsNotice.IsOpen = true;
+        AccessibilityAnnouncer.Announce(SettingsNotice, $"{title}：{message}", "ZhihuFluent.SettingsNotice");
     }
 }

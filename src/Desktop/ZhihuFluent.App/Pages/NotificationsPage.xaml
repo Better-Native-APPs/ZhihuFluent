@@ -2,7 +2,9 @@
     x:Class="ZhihuFluent.App.Pages.NotificationsPage"
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-    xmlns:icons="using:FluentIcons.WinUI">
+    xmlns:icons="using:FluentIcons.WinUI"
+    AutomationProperties.AutomationId="Page_Notifications"
+    AutomationProperties.Name="消息通知">
     <Grid>
         <ScrollViewer x:Name="NotificationsScroll"
                       HorizontalScrollBarVisibility="Disabled"
@@ -11,19 +13,22 @@
             <Grid Padding="28,20,28,80">
                 <StackPanel MaxWidth="1120" HorizontalAlignment="Stretch" Spacing="14">
                     <StackPanel Spacing="4" Margin="0,0,0,4">
-                        <TextBlock Text="消息通知" Style="{StaticResource TitleTextBlockStyle}" />
+                        <TextBlock Text="消息通知" Style="{StaticResource TitleTextBlockStyle}" AutomationProperties.HeadingLevel="Level1" />
                         <TextBlock x:Name="SummarySubtitle"
                                    Text="来自知乎的互动、赞同与系统通知"
                                    Style="{StaticResource CaptionTextBlockStyle}"
-                                   Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                   Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                   AutomationProperties.LiveSetting="Polite" />
                     </StackPanel>
                     <InfoBar x:Name="Notice"
                              IsOpen="False"
                              Visibility="Collapsed"
                              Severity="Warning"
-                             Closed="Notice_Closed">
+                             Closed="Notice_Closed"
+                             AutomationProperties.AutomationId="NotificationsNotice"
+                             AutomationProperties.LiveSetting="Polite">
                         <InfoBar.ActionButton>
-                            <Button x:Name="SignInButton" Content="重新登录" Visibility="Collapsed" Click="SignIn_Click" />
+                            <Button x:Name="SignInButton" Content="重新登录" Visibility="Collapsed" Click="SignIn_Click" AutomationProperties.Name="重新登录" />
                         </InfoBar.ActionButton>
                     </InfoBar>
                     <ProgressRing x:Name="Busy"
@@ -31,7 +36,8 @@
                                   Visibility="Collapsed"
                                   Width="28"
                                   Height="28"
-                                  HorizontalAlignment="Center" />
+                                  HorizontalAlignment="Center"
+                                  AutomationProperties.Name="正在加载消息通知" />
                     <StackPanel x:Name="NotificationItems" Spacing="10" />
                     <StackPanel x:Name="EmptyState"
                                 Visibility="Collapsed"
@@ -41,16 +47,20 @@
                         <icons:SymbolIcon Symbol="Alert"
                                           FontSize="32"
                                           Foreground="{ThemeResource TextFillColorTertiaryBrush}"
-                                          HorizontalAlignment="Center" />
+                                          HorizontalAlignment="Center"
+                                          AutomationProperties.AccessibilityView="Raw" />
                         <TextBlock Text="暂时没有新消息"
                                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                                   HorizontalAlignment="Center" />
+                                   HorizontalAlignment="Center"
+                                   AutomationProperties.LiveSetting="Polite" />
                     </StackPanel>
                     <Button x:Name="MoreButton"
                             Content="加载更多"
                             Click="More_Click"
                             HorizontalAlignment="Center"
-                            Visibility="Collapsed" />
+                            Visibility="Collapsed"
+                            AutomationProperties.AutomationId="NotificationsMoreButton"
+                            AutomationProperties.Name="加载更多消息" />
                 </StackPanel>
             </Grid>
         </ScrollViewer>
@@ -62,12 +72,13 @@
                 Margin="0,0,48,40"
                 Translation="0,0,16"
                 ToolTipService.ToolTip="刷新 (F5)"
+                AutomationProperties.AutomationId="NotificationsRefreshButton"
                 AutomationProperties.Name="刷新">
             <Button.Shadow>
                 <ThemeShadow />
             </Button.Shadow>
             <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
-                <icons:SymbolIcon Symbol="ArrowClockwise" FontSize="18" VerticalAlignment="Center" />
+                <icons:SymbolIcon Symbol="ArrowClockwise" FontSize="18" VerticalAlignment="Center" AutomationProperties.AccessibilityView="Raw" />
                 <TextBlock Text="刷新" FontSize="14" FontWeight="SemiBold" VerticalAlignment="Center" />
             </StackPanel>
         </Button>

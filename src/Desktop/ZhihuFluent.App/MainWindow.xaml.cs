@@ -3,6 +3,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.UI.Input;
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
@@ -136,6 +137,8 @@ public sealed partial class MainWindow : Window
             WindowNotice.Message = message;
             WindowNotice.Visibility = Visibility.Visible;
             WindowNotice.IsOpen = true;
+            var announcement = string.IsNullOrWhiteSpace(title) ? message : $"{title}：{message}";
+            AccessibilityAnnouncer.Announce(WindowNotice, announcement, "ZhihuFluent.Notice");
         });
     }
 
@@ -154,6 +157,7 @@ public sealed partial class MainWindow : Window
         AccountAvatar.DisplayName = name;
         AccountAvatar.ProfilePicture = _avatarSource;
         ToolTipService.SetToolTip(AccountButton, user is null ? "我的账号" : name);
+        AutomationProperties.SetName(AccountButton, user is null ? "我的账号" : $"我的账号：{name}");
 
         if (_flyoutAvatar is not null)
         {
@@ -272,6 +276,9 @@ public sealed partial class MainWindow : Window
     {
         if (_closed) return;
         StoreNavigationViewItemAttach.SetShowNotificationDot(NavNotifications, _notifications.UnreadCount > 0);
+        AutomationProperties.SetName(
+            NavNotifications,
+            _notifications.UnreadCount > 0 ? $"消息，{_notifications.UnreadCount} 条未读" : "消息");
     }
 
     private void OnSettingsChanged(object? sender, EventArgs args) => DispatcherQueue.TryEnqueue(ApplyTheme);
@@ -395,18 +402,25 @@ public sealed partial class MainWindow : Window
             .Take(8).ToArray();
     }
 
+    public void OpenSearch(string query)
+    {
+        var trimmed = (query ?? "").Trim();
+        if (trimmed.Length == 0) return;
+        _recentSearches.RemoveAll(item => string.Equals(item, trimmed, StringComparison.OrdinalIgnoreCase));
+        _recentSearches.Insert(0, trimmed);
+        if (_recentSearches.Count > 12) _recentSearches.RemoveAt(_recentSearches.Count - 1);
+        SearchBox.Text = trimmed;
+        UpdateSearchSuggestions(trimmed);
+        SetSelectedNavItemSilently(null);
+        ContentFrame.Navigate(typeof(FeedPage), new FeedNavigationRequest("search", trimmed));
+        UpdateBackButton();
+    }
+
     private void SearchBox_QuerySubmitted(AutoSuggestBox sender, AutoSuggestBoxQuerySubmittedEventArgs args)
     {
         var query = (args.ChosenSuggestion as string ?? args.QueryText).Trim();
         if (query.Length == 0) return;
-        _recentSearches.RemoveAll(item => string.Equals(item, query, StringComparison.OrdinalIgnoreCase));
-        _recentSearches.Insert(0, query);
-        if (_recentSearches.Count > 12) _recentSearches.RemoveAt(_recentSearches.Count - 1);
-        sender.Text = query;
-        UpdateSearchSuggestions(query);
-        SetSelectedNavItemSilently(null);
-        ContentFrame.Navigate(typeof(FeedPage), new FeedNavigationRequest("search", query));
-        UpdateBackButton();
+        OpenSearch(query);
     }
 
     public void SetReaderBack(bool active) => UpdateBackButton();

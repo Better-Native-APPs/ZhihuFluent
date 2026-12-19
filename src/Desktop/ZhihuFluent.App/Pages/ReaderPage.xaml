@@ -3,7 +3,9 @@
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     xmlns:controls="using:ZhihuFluent.App.Controls"
-    xmlns:icons="using:FluentIcons.WinUI">
+    xmlns:icons="using:FluentIcons.WinUI"
+    AutomationProperties.AutomationId="Page_Reader"
+    AutomationProperties.Name="正文阅读">
     <Grid x:Name="ReaderRoot" KeyDown="ReaderRoot_KeyDown" SizeChanged="ReaderRoot_SizeChanged">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
@@ -11,10 +13,12 @@
         </Grid.RowDefinitions>
         <Border x:Name="ReaderNoticeHost" Padding="24,12,24,0" Visibility="Collapsed">
             <InfoBar x:Name="ReaderNotice" IsOpen="False" Severity="Warning" MaxWidth="1120"
-                     HorizontalAlignment="Center" Closed="ReaderNotice_Closed">
+                     HorizontalAlignment="Center" Closed="ReaderNotice_Closed"
+                     AutomationProperties.AutomationId="ReaderNotice"
+                     AutomationProperties.LiveSetting="Polite">
                 <StackPanel x:Name="ReaderRecoveryActions" Orientation="Horizontal" Spacing="8" Visibility="Collapsed">
-                    <Button Content="重试" CornerRadius="4" Click="RetryArticle_Click" />
-                    <Button x:Name="ReaderSignInButton" Content="重新登录" CornerRadius="4" Visibility="Collapsed" Click="ReaderSignIn_Click" />
+                    <Button Content="重试" CornerRadius="4" Click="RetryArticle_Click" AutomationProperties.Name="重试加载正文" />
+                    <Button x:Name="ReaderSignInButton" Content="重新登录" CornerRadius="4" Visibility="Collapsed" Click="ReaderSignIn_Click" AutomationProperties.Name="重新登录" />
                 </StackPanel>
             </InfoBar>
         </Border>
@@ -43,7 +47,8 @@
                                                FontWeight="Bold"
                                                LineHeight="29"
                                                TextWrapping="Wrap"
-                                               IsTextSelectionEnabled="True" />
+                                               IsTextSelectionEnabled="True"
+                                               AutomationProperties.HeadingLevel="Level1" />
                                     <TextBlock x:Name="QuestionStatsText"
                                                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                                                FontSize="12"
@@ -61,7 +66,8 @@
                                             <TextBlock Text="问题描述"
                                                        FontSize="11"
                                                        FontWeight="SemiBold"
-                                                       Foreground="{ThemeResource TextFillColorTertiaryBrush}" />
+                                                       Foreground="{ThemeResource TextFillColorTertiaryBrush}"
+                                                       AutomationProperties.HeadingLevel="Level2" />
                                             <ScrollViewer x:Name="QuestionDetailClip"
                                                           MaxHeight="160"
                                                           HorizontalScrollBarVisibility="Disabled"
@@ -78,7 +84,9 @@
                                                     Padding="6,3"
                                                     Margin="-6,2,0,-2"
                                                     Visibility="Collapsed"
-                                                    Click="ToggleQuestionDetail_Click">
+                                                    Click="ToggleQuestionDetail_Click"
+                                                    AutomationProperties.AutomationId="QuestionDetailToggleButton"
+                                                    AutomationProperties.Name="展开问题描述">
                                                 <StackPanel Orientation="Horizontal" Spacing="4">
                                                     <TextBlock x:Name="QuestionDetailToggleLabel"
                                                                Text="展开全部"
@@ -89,14 +97,16 @@
                                                                       Symbol="ChevronDown"
                                                                       FontSize="11"
                                                                       Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}"
-                                                                      VerticalAlignment="Center" />
+                                                                      VerticalAlignment="Center"
+                                                                      AutomationProperties.AccessibilityView="Raw" />
                                                 </StackPanel>
                                             </Button>
                                         </StackPanel>
                                     </Border>
                                     <Border Height="1"
                                             Background="{ThemeResource DividerStrokeColorDefaultBrush}"
-                                            Opacity="0.65" />
+                                            Opacity="0.65"
+                                            AutomationProperties.AccessibilityView="Raw" />
                                     <StackPanel x:Name="QuestionActionsLayout" Spacing="8">
                                         <!-- Tier 1: Primary 2-column equal Grid -->
                                         <Grid ColumnSpacing="8">
@@ -108,9 +118,11 @@
                                                     HorizontalAlignment="Stretch"
                                                     Padding="10,7"
                                                     CornerRadius="4"
-                                                    Click="FollowQuestion_Click">
+                                                    Click="FollowQuestion_Click"
+                                                    AutomationProperties.AutomationId="FollowQuestionButton"
+                                                    AutomationProperties.Name="关注问题">
                                                 <StackPanel Orientation="Horizontal" Spacing="5" HorizontalAlignment="Center">
-                                                    <icons:SymbolIcon x:Name="FollowQuestionIcon" Symbol="Add" FontSize="13" VerticalAlignment="Center" />
+                                                    <icons:SymbolIcon x:Name="FollowQuestionIcon" Symbol="Add" FontSize="13" VerticalAlignment="Center" AutomationProperties.AccessibilityView="Raw" />
                                                     <TextBlock x:Name="FollowQuestionLabel" Text="关注问题" FontSize="13" VerticalAlignment="Center" />
                                                 </StackPanel>
                                             </Button>
@@ -120,7 +132,8 @@
                                                     Padding="10,7"
                                                     CornerRadius="4"
                                                     Click="OpenQuestionPage_Click"
-                                                    AutomationProperties.Name="查看问题的全部回答">
+                                                    AutomationProperties.AutomationId="AllAnswersButton"
+                                                    AutomationProperties.Name="查看全部回答">
                                                 <TextBlock x:Name="AllAnswersLabel"
                                                            Text="全部回答"
                                                            FontSize="13"
@@ -141,9 +154,11 @@
                                                     HorizontalAlignment="Stretch"
                                                     Padding="6,6"
                                                     CornerRadius="4"
-                                                    Click="GoodQuestion_Click">
+                                                    Click="GoodQuestion_Click"
+                                                    AutomationProperties.AutomationId="GoodQuestionButton"
+                                                    AutomationProperties.Name="标记为好问题">
                                                 <StackPanel Orientation="Horizontal" Spacing="4" HorizontalAlignment="Center">
-                                                    <icons:SymbolIcon x:Name="GoodQuestionIcon" Symbol="Sparkle" FontSize="13" VerticalAlignment="Center" />
+                                                    <icons:SymbolIcon x:Name="GoodQuestionIcon" Symbol="Sparkle" FontSize="13" VerticalAlignment="Center" AutomationProperties.AccessibilityView="Raw" />
                                                     <TextBlock x:Name="GoodQuestionLabel" Text="好问题" FontSize="12" VerticalAlignment="Center" />
                                                 </StackPanel>
                                             </Button>
@@ -153,9 +168,11 @@
                                                     HorizontalAlignment="Stretch"
                                                     Padding="6,6"
                                                     CornerRadius="4"
-                                                    Click="QuestionComments_Click">
+                                                    Click="QuestionComments_Click"
+                                                    AutomationProperties.AutomationId="QuestionCommentsButton"
+                                                    AutomationProperties.Name="问题评论">
                                                 <StackPanel Orientation="Horizontal" Spacing="4" HorizontalAlignment="Center">
-                                                    <icons:SymbolIcon Symbol="Comment" FontSize="13" VerticalAlignment="Center" />
+                                                    <icons:SymbolIcon Symbol="Comment" FontSize="13" VerticalAlignment="Center" AutomationProperties.AccessibilityView="Raw" />
                                                     <TextBlock x:Name="QuestionCommentsLabel" Text="评论" FontSize="12" VerticalAlignment="Center" />
                                                 </StackPanel>
                                             </Button>
@@ -165,9 +182,11 @@
                                                     HorizontalAlignment="Stretch"
                                                     Padding="6,6"
                                                     CornerRadius="4"
-                                                    Click="QuestionShare_Click">
+                                                    Click="QuestionShare_Click"
+                                                    AutomationProperties.AutomationId="QuestionShareButton"
+                                                    AutomationProperties.Name="分享问题">
                                                 <StackPanel Orientation="Horizontal" Spacing="4" HorizontalAlignment="Center">
-                                                    <icons:SymbolIcon Symbol="Share" FontSize="13" VerticalAlignment="Center" />
+                                                    <icons:SymbolIcon Symbol="Share" FontSize="13" VerticalAlignment="Center" AutomationProperties.AccessibilityView="Raw" />
                                                     <TextBlock Text="分享" FontSize="12" VerticalAlignment="Center" />
                                                 </StackPanel>
                                             </Button>
@@ -187,13 +206,21 @@
                                        Text="全部回答"
                                        Style="{StaticResource BodyStrongTextBlockStyle}"
                                        FontSize="15"
-                                       VerticalAlignment="Center" />
+                                       VerticalAlignment="Center"
+                                       AutomationProperties.HeadingLevel="Level2"
+                                       AutomationProperties.LiveSetting="Polite" />
                             <SelectorBar x:Name="SortBar"
                                          Grid.Column="1"
                                          SelectionChanged="SortBar_SelectionChanged"
-                                         VerticalAlignment="Center">
-                                <SelectorBarItem x:Name="SortDefaultItem" Text="默认排序" Tag="default" IsSelected="True" />
-                                <SelectorBarItem x:Name="SortLatestItem" Text="最新排序" Tag="updated" />
+                                         VerticalAlignment="Center"
+                                         AutomationProperties.AutomationId="ReaderSortBar"
+                                         AutomationProperties.Name="回答排序方式">
+                                <SelectorBarItem x:Name="SortDefaultItem" Text="默认排序" Tag="default" IsSelected="True"
+                                                 AutomationProperties.AutomationId="ReaderSort_Default"
+                                                 AutomationProperties.Name="默认排序" />
+                                <SelectorBarItem x:Name="SortLatestItem" Text="最新排序" Tag="updated"
+                                                 AutomationProperties.AutomationId="ReaderSort_Latest"
+                                                 AutomationProperties.Name="最新排序" />
                             </SelectorBar>
                             <Button x:Name="ToggleCommentsSidebarButton"
                                     Grid.Column="2"
@@ -204,9 +231,10 @@
                                     Visibility="Collapsed"
                                     Click="ToggleCommentsSidebar_Click"
                                     ToolTipService.ToolTip="收起或展开右侧评论栏"
+                                    AutomationProperties.AutomationId="ToggleCommentsSidebarButton"
                                     AutomationProperties.Name="切换评论栏">
                                 <StackPanel Orientation="Horizontal" Spacing="6">
-                                    <icons:SymbolIcon x:Name="ToggleCommentsSidebarIcon" Symbol="PanelRight" FontSize="15" VerticalAlignment="Center" />
+                                    <icons:SymbolIcon x:Name="ToggleCommentsSidebarIcon" Symbol="PanelRight" FontSize="15" VerticalAlignment="Center" AutomationProperties.AccessibilityView="Raw" />
                                     <TextBlock x:Name="ToggleCommentsSidebarLabel" Text="评论栏" FontSize="13" VerticalAlignment="Center" />
                                 </StackPanel>
                             </Button>
@@ -218,7 +246,8 @@
                                       IsActive="False"
                                       HorizontalAlignment="Center"
                                       Margin="0,48"
-                                      Visibility="Collapsed" />
+                                      Visibility="Collapsed"
+                                      AutomationProperties.Name="正在加载正文内容" />
                         <Border x:Name="ErrorPlaceholder"
                                 Style="{StaticResource FluentCardStyle}"
                                 Padding="28,32"
@@ -229,12 +258,15 @@
                                            Text="正文暂不可用"
                                            TextWrapping="Wrap"
                                            Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                                           HorizontalAlignment="Center" />
+                                           HorizontalAlignment="Center"
+                                           AutomationProperties.LiveSetting="Polite" />
                                 <Button Content="重新加载"
                                         Padding="14,6"
                                         CornerRadius="4"
                                         HorizontalAlignment="Center"
-                                        Click="RetryArticle_Click" />
+                                        Click="RetryArticle_Click"
+                                        AutomationProperties.AutomationId="ReaderRetryButton"
+                                        AutomationProperties.Name="重新加载正文" />
                             </StackPanel>
                         </Border>
                         <StackPanel x:Name="AnswerStreamHost" Spacing="16" />
@@ -244,7 +276,8 @@
                                       IsActive="False"
                                       HorizontalAlignment="Center"
                                       Margin="0,12"
-                                      Visibility="Collapsed" />
+                                      Visibility="Collapsed"
+                                      AutomationProperties.Name="正在加载更多回答" />
                     </StackPanel>
                 </Grid>
             </ScrollViewer>
@@ -275,14 +308,16 @@
                                                Width="48"
                                                Height="48"
                                                DisplayName="知乎用户"
-                                               VerticalAlignment="Top" />
+                                               VerticalAlignment="Top"
+                                               AutomationProperties.AccessibilityView="Raw" />
                                 <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="4">
                                     <TextBlock x:Name="SideAuthorName"
                                                Text="知乎用户"
                                                FontSize="16"
                                                FontWeight="SemiBold"
                                                MaxLines="1"
-                                               TextTrimming="CharacterEllipsis" />
+                                               TextTrimming="CharacterEllipsis"
+                                               AutomationProperties.HeadingLevel="Level2" />
                                     <TextBlock x:Name="SideAuthorHeadline"
                                                Text="知乎答主"
                                                FontSize="13"
@@ -325,14 +360,18 @@
                                         HorizontalAlignment="Stretch"
                                         Padding="10,7"
                                         CornerRadius="4"
-                                        Click="SideAuthorFollow_Click" />
+                                        Click="SideAuthorFollow_Click"
+                                        AutomationProperties.AutomationId="SideAuthorFollowButton"
+                                        AutomationProperties.Name="关注作者" />
                                 <Button x:Name="SideAuthorProfileButton"
                                         Grid.Column="1"
                                         Content="主页"
                                         HorizontalAlignment="Stretch"
                                         Padding="10,7"
                                         CornerRadius="4"
-                                        Click="SideAuthorProfile_Click" />
+                                        Click="SideAuthorProfile_Click"
+                                        AutomationProperties.AutomationId="SideAuthorProfileButton"
+                                        AutomationProperties.Name="查看作者主页" />
                             </Grid>
                         </StackPanel>
                     </Border>
@@ -351,7 +390,9 @@
                     CornerRadius="8"
                     Padding="0"
                     Translation="0,0,24"
-                    Visibility="Collapsed">
+                    Visibility="Collapsed"
+                    AutomationProperties.AutomationId="InlineCommentsSidebar"
+                    AutomationProperties.Name="右侧评论栏">
                 <Border.Shadow>
                     <ThemeShadow x:Name="InlineCommentsShadow" />
                 </Border.Shadow>
@@ -392,13 +433,15 @@
                                 Click="DockAuthor_Click"
                                 PointerEntered="DockAuthor_PointerEntered"
                                 PointerExited="DockAuthor_PointerExited"
+                                AutomationProperties.AutomationId="DockAuthorButton"
                                 AutomationProperties.Name="查看当前回答作者">
-                            <PersonPicture x:Name="DockAuthorAvatar" Width="34" Height="34" />
+                            <PersonPicture x:Name="DockAuthorAvatar" Width="34" Height="34" AutomationProperties.AccessibilityView="Raw" />
                         </Button>
                         <Border x:Name="DockAuthorDivider"
                                 Height="1"
                                 Margin="6,4"
-                                Background="{ThemeResource DividerStrokeColorDefaultBrush}" />
+                                Background="{ThemeResource DividerStrokeColorDefaultBrush}"
+                                AutomationProperties.AccessibilityView="Raw" />
                     </StackPanel>
                     <Button x:Name="DockUpvoteButton"
                             Style="{StaticResource FloatingDockButtonStyle}"
@@ -406,10 +449,11 @@
                             Padding="6,7"
                             CornerRadius="4"
                             Click="Upvote_Click"
+                            AutomationProperties.AutomationId="DockUpvoteButton"
                             AutomationProperties.Name="赞同"
                             ToolTipService.ToolTip="赞同">
                         <StackPanel Spacing="2" HorizontalAlignment="Center">
-                            <icons:SymbolIcon x:Name="DockUpvoteIcon" Symbol="ThumbLike" FontSize="17" HorizontalAlignment="Center" />
+                            <icons:SymbolIcon x:Name="DockUpvoteIcon" Symbol="ThumbLike" FontSize="17" HorizontalAlignment="Center" AutomationProperties.AccessibilityView="Raw" />
                             <TextBlock x:Name="DockUpvoteText" Text="赞同" FontSize="11" HorizontalAlignment="Center" />
                         </StackPanel>
                     </Button>
@@ -422,24 +466,27 @@
                             CornerRadius="4"
                             HorizontalAlignment="Center"
                             Click="Downvote_Click"
+                            AutomationProperties.AutomationId="DockDownvoteButton"
                             AutomationProperties.Name="反对"
                             ToolTipService.ToolTip="反对">
-                        <icons:SymbolIcon x:Name="DockDownvoteIcon" Symbol="ThumbDislike" FontSize="14" HorizontalAlignment="Center" />
+                        <icons:SymbolIcon x:Name="DockDownvoteIcon" Symbol="ThumbDislike" FontSize="14" HorizontalAlignment="Center" AutomationProperties.AccessibilityView="Raw" />
                     </Button>
                     <Border x:Name="DockDivider1"
                             Height="1"
                             Margin="6,4"
-                            Background="{ThemeResource DividerStrokeColorDefaultBrush}" />
+                            Background="{ThemeResource DividerStrokeColorDefaultBrush}"
+                            AutomationProperties.AccessibilityView="Raw" />
                     <Button x:Name="DockCommentsButton"
                             Style="{StaticResource FloatingDockButtonStyle}"
                             MinWidth="50"
                             Padding="6,7"
                             CornerRadius="4"
                             Click="Comments_Click"
+                            AutomationProperties.AutomationId="DockCommentsButton"
                             AutomationProperties.Name="评论"
                             ToolTipService.ToolTip="查看或切换评论">
                         <StackPanel Spacing="2" HorizontalAlignment="Center">
-                            <icons:SymbolIcon x:Name="DockCommentsIcon" Symbol="Comment" FontSize="17" HorizontalAlignment="Center" />
+                            <icons:SymbolIcon x:Name="DockCommentsIcon" Symbol="Comment" FontSize="17" HorizontalAlignment="Center" AutomationProperties.AccessibilityView="Raw" />
                             <TextBlock x:Name="DockCommentsText" Text="评论" FontSize="11" HorizontalAlignment="Center" />
                         </StackPanel>
                     </Button>
@@ -449,10 +496,11 @@
                             Padding="6,7"
                             CornerRadius="4"
                             Click="Heart_Click"
+                            AutomationProperties.AutomationId="DockHeartButton"
                             AutomationProperties.Name="喜欢"
                             ToolTipService.ToolTip="喜欢">
                         <StackPanel Spacing="2" HorizontalAlignment="Center">
-                            <icons:SymbolIcon x:Name="DockHeartIcon" Symbol="Heart" FontSize="17" HorizontalAlignment="Center" />
+                            <icons:SymbolIcon x:Name="DockHeartIcon" Symbol="Heart" FontSize="17" HorizontalAlignment="Center" AutomationProperties.AccessibilityView="Raw" />
                             <TextBlock x:Name="DockHeartText" Text="喜欢" FontSize="11" HorizontalAlignment="Center" />
                         </StackPanel>
                     </Button>
@@ -462,10 +510,11 @@
                             Padding="6,7"
                             CornerRadius="4"
                             Click="Bookmark_Click"
+                            AutomationProperties.AutomationId="DockBookmarkButton"
                             AutomationProperties.Name="收藏"
                             ToolTipService.ToolTip="本地收藏">
                         <StackPanel Spacing="2" HorizontalAlignment="Center">
-                            <icons:SymbolIcon x:Name="DockBookmarkIcon" Symbol="Bookmark" FontSize="17" HorizontalAlignment="Center" />
+                            <icons:SymbolIcon x:Name="DockBookmarkIcon" Symbol="Bookmark" FontSize="17" HorizontalAlignment="Center" AutomationProperties.AccessibilityView="Raw" />
                             <TextBlock x:Name="DockBookmarkText" Text="收藏" FontSize="11" HorizontalAlignment="Center" />
                         </StackPanel>
                     </Button>
@@ -475,26 +524,29 @@
                             Padding="6,7"
                             CornerRadius="4"
                             Click="DockShare_Click"
+                            AutomationProperties.AutomationId="DockShareButton"
                             AutomationProperties.Name="分享"
                             ToolTipService.ToolTip="通过 Windows 分享">
                         <StackPanel Spacing="2" HorizontalAlignment="Center">
-                            <icons:SymbolIcon Symbol="Share" FontSize="17" HorizontalAlignment="Center" />
+                            <icons:SymbolIcon Symbol="Share" FontSize="17" HorizontalAlignment="Center" AutomationProperties.AccessibilityView="Raw" />
                             <TextBlock x:Name="DockShareLabel" Text="分享" FontSize="11" HorizontalAlignment="Center" />
                         </StackPanel>
                     </Button>
                     <Border x:Name="DockDividerMore"
                             Height="1"
                             Margin="6,4"
-                            Background="{ThemeResource DividerStrokeColorDefaultBrush}" />
+                            Background="{ThemeResource DividerStrokeColorDefaultBrush}"
+                            AutomationProperties.AccessibilityView="Raw" />
                     <Button x:Name="DockMoreButton"
                             Style="{StaticResource FloatingDockButtonStyle}"
                             MinWidth="50"
                             Padding="6,6"
                             CornerRadius="4"
                             Click="DockMore_Click"
+                            AutomationProperties.AutomationId="DockMoreButton"
                             AutomationProperties.Name="更多操作"
                             ToolTipService.ToolTip="更多操作">
-                        <icons:SymbolIcon Symbol="MoreHorizontal" FontSize="17" HorizontalAlignment="Center" />
+                        <icons:SymbolIcon Symbol="MoreHorizontal" FontSize="17" HorizontalAlignment="Center" AutomationProperties.AccessibilityView="Raw" />
                     </Button>
                 </StackPanel>
             </Border>
@@ -505,14 +557,17 @@
         <Grid x:Name="CommentsOverlay" Grid.RowSpan="2" Visibility="Collapsed">
             <Border x:Name="CommentsScrim"
                     Background="{ThemeResource SmokeFillColorDefaultBrush}"
-                    Tapped="CommentsScrim_Tapped" />
+                    Tapped="CommentsScrim_Tapped"
+                    AutomationProperties.AccessibilityView="Raw" />
             <Border x:Name="CommentsSheetHost"
                     MaxWidth="640"
                     Background="{ThemeResource AcrylicBackgroundFillColorDefaultBrush}"
                     BorderBrush="{ThemeResource SurfaceStrokeColorFlyoutBrush}"
                     BorderThickness="1"
                     CornerRadius="8"
-                    Translation="0,0,32">
+                    Translation="0,0,32"
+                    AutomationProperties.AutomationId="ReaderCommentsDialog"
+                    AutomationProperties.Name="评论窗口">
                 <Border.Shadow>
                     <ThemeShadow x:Name="CommentsSheetShadow" />
                 </Border.Shadow>

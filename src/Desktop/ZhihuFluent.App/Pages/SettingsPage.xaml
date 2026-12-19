@@ -3,24 +3,30 @@
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     xmlns:toolkit="using:CommunityToolkit.WinUI.Controls"
-    xmlns:icons="using:FluentIcons.WinUI">
+    xmlns:icons="using:FluentIcons.WinUI"
+    AutomationProperties.AutomationId="Page_Settings"
+    AutomationProperties.Name="设置">
     <ScrollViewer HorizontalScrollBarVisibility="Disabled" HorizontalContentAlignment="Stretch">
         <Grid Padding="28,20,28,48">
             <StackPanel Spacing="6" MaxWidth="1080" HorizontalAlignment="Stretch">
-                <TextBlock Text="设置" Style="{StaticResource TitleTextBlockStyle}" Margin="0,0,0,12" />
+                <TextBlock Text="设置" Style="{StaticResource TitleTextBlockStyle}" Margin="0,0,0,12" AutomationProperties.HeadingLevel="Level1" />
                 <InfoBar x:Name="SettingsNotice"
                          IsOpen="False"
                          Visibility="Collapsed"
                          Severity="Error"
                          Margin="0,0,0,8"
-                         Closed="SettingsNotice_Closed" />
+                         Closed="SettingsNotice_Closed"
+                         AutomationProperties.AutomationId="SettingsNotice"
+                         AutomationProperties.LiveSetting="Polite" />
 
-                <TextBlock Text="外观与阅读" Style="{StaticResource SectionHeaderTextStyle}" Margin="0,4,0,4" />
+                <TextBlock Text="外观与阅读" Style="{StaticResource SectionHeaderTextStyle}" Margin="0,4,0,4" AutomationProperties.HeadingLevel="Level2" />
                 <toolkit:SettingsCard Header="外观主题" Description="Mica 窗口与不透明的安静阅读版面">
                     <toolkit:SettingsCard.HeaderIcon>
-                        <icons:SymbolIcon Symbol="DarkTheme" />
+                        <icons:SymbolIcon Symbol="DarkTheme" AutomationProperties.AccessibilityView="Raw" />
                     </toolkit:SettingsCard.HeaderIcon>
-                    <ComboBox x:Name="ThemeCombo" Width="168" SelectionChanged="SettingsControl_Changed">
+                    <ComboBox x:Name="ThemeCombo" Width="168" SelectionChanged="SettingsControl_Changed"
+                              AutomationProperties.AutomationId="Settings_ThemeCombo"
+                              AutomationProperties.Name="外观主题">
                         <ComboBoxItem Content="跟随系统" />
                         <ComboBoxItem Content="浅色" />
                         <ComboBoxItem Content="深色" />
@@ -28,12 +34,14 @@
                 </toolkit:SettingsCard>
                 <toolkit:SettingsExpander Header="正文排版" Description="调整阅读字体、字号、行高与配图加载方式" IsExpanded="True">
                     <toolkit:SettingsExpander.HeaderIcon>
-                        <icons:SymbolIcon Symbol="TextFont" />
+                        <icons:SymbolIcon Symbol="TextFont" AutomationProperties.AccessibilityView="Raw" />
                     </toolkit:SettingsExpander.HeaderIcon>
                     <toolkit:SettingsExpander.Items>
                         <toolkit:SettingsCard Header="阅读字体" Description="支持切换本机已安装的任意中英文字体，立即生效">
                             <ComboBox x:Name="FontFamilyCombo" Width="240" IsEditable="False"
-                                      SelectionChanged="SettingsControl_Changed" />
+                                      SelectionChanged="SettingsControl_Changed"
+                                      AutomationProperties.AutomationId="Settings_FontFamilyCombo"
+                                      AutomationProperties.Name="阅读字体" />
                         </toolkit:SettingsCard>
                         <toolkit:SettingsCard Header="排版预览" ContentAlignment="Vertical">
                             <Border Background="{ThemeResource LayerFillColorDefaultBrush}"
@@ -45,73 +53,95 @@
                                 <TextBlock x:Name="TypographyPreviewText"
                                            Text="知乎Fluent · 阅读字体实时预览 — Good typography makes long-form reading effortless."
                                            TextWrapping="Wrap"
-                                           Foreground="{ThemeResource TextFillColorPrimaryBrush}" />
+                                           Foreground="{ThemeResource TextFillColorPrimaryBrush}"
+                                           AutomationProperties.AutomationId="Settings_TypographyPreview"
+                                           AutomationProperties.LiveSetting="Polite" />
                             </Border>
                         </toolkit:SettingsCard>
                         <toolkit:SettingsCard Header="字号">
                             <NumberBox x:Name="FontSizeBox" Minimum="12" Maximum="32" SmallChange="1"
-                                       SpinButtonPlacementMode="Inline" Width="150" ValueChanged="NumberBox_Changed" />
+                                       SpinButtonPlacementMode="Inline" Width="150" ValueChanged="NumberBox_Changed"
+                                       AutomationProperties.AutomationId="Settings_FontSizeBox"
+                                       AutomationProperties.Name="正文字号" />
                         </toolkit:SettingsCard>
                         <toolkit:SettingsCard Header="行高">
                             <NumberBox x:Name="LineHeightBox" Minimum="20" Maximum="60" SmallChange="2"
-                                       SpinButtonPlacementMode="Inline" Width="150" ValueChanged="NumberBox_Changed" />
+                                       SpinButtonPlacementMode="Inline" Width="150" ValueChanged="NumberBox_Changed"
+                                       AutomationProperties.AutomationId="Settings_LineHeightBox"
+                                       AutomationProperties.Name="正文行高" />
                         </toolkit:SettingsCard>
                         <toolkit:SettingsCard Header="版心宽度" Description="窗口较小时自动适应可用空间">
                             <NumberBox x:Name="ReadingWidthBox" Minimum="480" Maximum="1100" SmallChange="20"
-                                       SpinButtonPlacementMode="Inline" Width="150" ValueChanged="NumberBox_Changed" />
+                                       SpinButtonPlacementMode="Inline" Width="150" ValueChanged="NumberBox_Changed"
+                                       AutomationProperties.AutomationId="Settings_ReadingWidthBox"
+                                       AutomationProperties.Name="阅读版心宽度" />
                         </toolkit:SettingsCard>
                         <toolkit:SettingsCard Header="配图默认折叠省流" Description="开启后需点击配图占位卡片才加载图片">
-                            <ToggleSwitch x:Name="CollapseImagesSwitch" MinWidth="0" OnContent="" OffContent="" Toggled="SettingsControl_Changed" />
+                            <ToggleSwitch x:Name="CollapseImagesSwitch" MinWidth="0" OnContent="" OffContent="" Toggled="SettingsControl_Changed"
+                                          AutomationProperties.AutomationId="Settings_CollapseImagesSwitch"
+                                          AutomationProperties.Name="配图默认折叠省流" />
                         </toolkit:SettingsCard>
                     </toolkit:SettingsExpander.Items>
                 </toolkit:SettingsExpander>
 
-                <TextBlock Text="账号管理" Style="{StaticResource SectionHeaderTextStyle}" />
+                <TextBlock Text="账号管理" Style="{StaticResource SectionHeaderTextStyle}" AutomationProperties.HeadingLevel="Level2" />
                 <toolkit:SettingsCard x:Name="AccountCard" Header="我的账号" Description="知乎登录会话">
                     <toolkit:SettingsCard.HeaderIcon>
-                        <icons:SymbolIcon Symbol="Person" />
+                        <icons:SymbolIcon Symbol="Person" AutomationProperties.AccessibilityView="Raw" />
                     </toolkit:SettingsCard.HeaderIcon>
                     <StackPanel Orientation="Horizontal" Spacing="8">
-                        <Button x:Name="RefreshSessionButton" Click="RefreshSession_Click">
+                        <Button x:Name="RefreshSessionButton" Click="RefreshSession_Click"
+                                AutomationProperties.AutomationId="Settings_RefreshSessionButton"
+                                AutomationProperties.Name="刷新登录状态">
                             <StackPanel Orientation="Horizontal" Spacing="6">
-                                <icons:SymbolIcon Symbol="ArrowClockwise" FontSize="14" />
+                                <icons:SymbolIcon Symbol="ArrowClockwise" FontSize="14" AutomationProperties.AccessibilityView="Raw" />
                                 <TextBlock Text="刷新登录状态" VerticalAlignment="Center" />
                             </StackPanel>
                         </Button>
-                        <Button x:Name="SignOutButton" Click="SignOut_Click">
+                        <Button x:Name="SignOutButton" Click="SignOut_Click"
+                                AutomationProperties.AutomationId="Settings_SignOutButton"
+                                AutomationProperties.Name="退出并切换账号">
                             <StackPanel Orientation="Horizontal" Spacing="6">
-                                <icons:SymbolIcon Symbol="SignOut" FontSize="14" />
+                                <icons:SymbolIcon Symbol="SignOut" FontSize="14" AutomationProperties.AccessibilityView="Raw" />
                                 <TextBlock Text="退出并切换账号" VerticalAlignment="Center" />
                             </StackPanel>
                         </Button>
                     </StackPanel>
                 </toolkit:SettingsCard>
 
-                <TextBlock Text="通知与托盘" Style="{StaticResource SectionHeaderTextStyle}" />
+                <TextBlock Text="通知与托盘" Style="{StaticResource SectionHeaderTextStyle}" AutomationProperties.HeadingLevel="Level2" />
                 <toolkit:SettingsCard Header="关闭时最小化到托盘" Description="右键托盘图标可打开窗口、刷新通知或退出">
                     <toolkit:SettingsCard.HeaderIcon>
-                        <icons:SymbolIcon Symbol="Window" />
+                        <icons:SymbolIcon Symbol="Window" AutomationProperties.AccessibilityView="Raw" />
                     </toolkit:SettingsCard.HeaderIcon>
-                    <ToggleSwitch x:Name="TraySwitch" MinWidth="0" OnContent="" OffContent="" Toggled="SettingsControl_Changed" />
+                    <ToggleSwitch x:Name="TraySwitch" MinWidth="0" OnContent="" OffContent="" Toggled="SettingsControl_Changed"
+                                  AutomationProperties.AutomationId="Settings_TraySwitch"
+                                  AutomationProperties.Name="关闭时最小化到托盘" />
                 </toolkit:SettingsCard>
                 <toolkit:SettingsCard Header="Windows Toast 推送" Description="仅登录后轮询，已通知消息不会在重启后重复推送">
                     <toolkit:SettingsCard.HeaderIcon>
-                        <icons:SymbolIcon Symbol="Alert" />
+                        <icons:SymbolIcon Symbol="Alert" AutomationProperties.AccessibilityView="Raw" />
                     </toolkit:SettingsCard.HeaderIcon>
-                    <ToggleSwitch x:Name="ToastSwitch" MinWidth="0" OnContent="" OffContent="" Toggled="SettingsControl_Changed" />
+                    <ToggleSwitch x:Name="ToastSwitch" MinWidth="0" OnContent="" OffContent="" Toggled="SettingsControl_Changed"
+                                  AutomationProperties.AutomationId="Settings_ToastSwitch"
+                                  AutomationProperties.Name="Windows Toast 推送" />
                 </toolkit:SettingsCard>
                 <toolkit:SettingsCard Header="轮询间隔（分钟）" Description="默认 5 分钟，保守获取最近消息">
                     <toolkit:SettingsCard.HeaderIcon>
-                        <icons:SymbolIcon Symbol="Clock" />
+                        <icons:SymbolIcon Symbol="Clock" AutomationProperties.AccessibilityView="Raw" />
                     </toolkit:SettingsCard.HeaderIcon>
                     <NumberBox x:Name="PollIntervalBox" Minimum="2" Maximum="60" SpinButtonPlacementMode="Inline"
-                               Width="150" ValueChanged="NumberBox_Changed" />
+                               Width="150" ValueChanged="NumberBox_Changed"
+                               AutomationProperties.AutomationId="Settings_PollIntervalBox"
+                               AutomationProperties.Name="通知轮询间隔（分钟）" />
                 </toolkit:SettingsCard>
                 <toolkit:SettingsCard Header="测试 Windows 通知" Description="发送一条本地原生通知以验证推送可用">
                     <toolkit:SettingsCard.HeaderIcon>
-                        <icons:SymbolIcon Symbol="Send" />
+                        <icons:SymbolIcon Symbol="Send" AutomationProperties.AccessibilityView="Raw" />
                     </toolkit:SettingsCard.HeaderIcon>
-                    <Button Content="发送测试通知" Click="TestNotification_Click" />
+                    <Button Content="发送测试通知" Click="TestNotification_Click"
+                            AutomationProperties.AutomationId="Settings_TestNotificationButton"
+                            AutomationProperties.Name="发送测试 Windows 通知" />
                 </toolkit:SettingsCard>
             </StackPanel>
         </Grid>
