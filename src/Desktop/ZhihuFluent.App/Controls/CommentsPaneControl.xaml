@@ -120,8 +120,10 @@
                      AutomationProperties.AutomationId="CommentNotice"
                      AutomationProperties.LiveSetting="Polite" />
         </Border>
-        <ScrollViewer x:Name="CommentsScroll" Grid.Row="5" HorizontalScrollBarVisibility="Disabled"
-                      HorizontalContentAlignment="Stretch" ViewChanged="CommentsScroll_ViewChanged">
+        <ScrollViewer x:Name="CommentsScroll" Grid.Row="5" HorizontalScrollMode="Disabled"
+                      HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto"
+                      ZoomMode="Disabled" HorizontalContentAlignment="Stretch"
+                      ViewChanged="CommentsScroll_ViewChanged">
             <StackPanel x:Name="CommentsListPanel" Padding="20,16,24,24" Spacing="16">
                 <ProgressRing x:Name="Busy" Width="28" Height="28" IsActive="False"
                               HorizontalAlignment="Center" Margin="0,24" Visibility="Collapsed"

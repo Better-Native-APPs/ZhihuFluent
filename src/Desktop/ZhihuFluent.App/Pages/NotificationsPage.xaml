@@ -7,7 +7,10 @@
     AutomationProperties.Name="消息通知">
     <Grid>
         <ScrollViewer x:Name="NotificationsScroll"
+                      HorizontalScrollMode="Disabled"
                       HorizontalScrollBarVisibility="Disabled"
+                      VerticalScrollBarVisibility="Auto"
+                      ZoomMode="Disabled"
                       HorizontalContentAlignment="Stretch"
                       ViewChanged="NotificationsScroll_ViewChanged">
             <Grid Padding="28,20,28,80">

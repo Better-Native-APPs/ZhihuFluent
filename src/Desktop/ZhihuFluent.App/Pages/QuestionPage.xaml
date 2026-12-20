@@ -22,8 +22,10 @@
                 </StackPanel>
             </InfoBar>
         </Border>
-        <ScrollViewer x:Name="QuestionScroll" Grid.Row="1" HorizontalScrollBarVisibility="Disabled"
-                      HorizontalContentAlignment="Stretch" ViewChanged="QuestionScroll_ViewChanged">
+        <ScrollViewer x:Name="QuestionScroll" Grid.Row="1" HorizontalScrollMode="Disabled"
+                      HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto"
+                      ZoomMode="Disabled" HorizontalContentAlignment="Stretch"
+                      ViewChanged="QuestionScroll_ViewChanged">
             <Grid Padding="28,16,28,80">
                 <StackPanel MaxWidth="1120" HorizontalAlignment="Stretch" Spacing="16">
                     <Border x:Name="QuestionHeaderCard" Style="{StaticResource FluentCardStyle}" Padding="28,22">
@@ -108,14 +110,7 @@
                     <ProgressRing x:Name="InitialBusy" IsActive="False" Width="28" Height="28"
                                   HorizontalAlignment="Center" Margin="0,28" Visibility="Collapsed"
                                   AutomationProperties.Name="正在加载问题与回答" />
-                    <StackPanel x:Name="AnswerCards" Spacing="12">
-                        <StackPanel.ChildrenTransitions>
-                            <TransitionCollection>
-                                <EntranceThemeTransition />
-                                <RepositionThemeTransition />
-                            </TransitionCollection>
-                        </StackPanel.ChildrenTransitions>
-                    </StackPanel>
+                    <StackPanel x:Name="AnswerCards" Spacing="12" />
                     <TextBlock x:Name="EmptyAnswersText" Text="这个问题暂时还没有回答" TextWrapping="Wrap"
                                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                                HorizontalAlignment="Center" Margin="0,32" Visibility="Collapsed"

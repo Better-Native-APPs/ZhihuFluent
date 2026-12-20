@@ -352,7 +352,14 @@ if ($Install) {
     Write-Host 'Installing MSIX package...'
     Get-Process ZhihuFluent -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
     Start-Sleep -Milliseconds 300
-    Add-AppxPackage -Path $msixPath -DependencyPath $frameworkOut -ForceApplicationShutdown -ErrorAction Stop
+    $alreadyDep = @(Get-AppxPackage -Name $depName -ErrorAction SilentlyContinue | Where-Object {
+        ([string]$_.Architecture) -ieq 'x64' -and ([version]$_.Version) -ge ([version]$frameworkVersion)
+    })
+    if ($alreadyDep.Count -gt 0) {
+        Add-AppxPackage -Path $msixPath -ForceApplicationShutdown -ErrorAction Stop
+    } else {
+        Add-AppxPackage -Path $msixPath -DependencyPath $frameworkOut -ForceApplicationShutdown -ErrorAction Stop
+    }
     $pkg = Get-AppxPackage -Name $expectedName | Select-Object -First 1
     Write-Host "Installed: $($pkg.PackageFullName)"
     Write-Host "FamilyName: $($pkg.PackageFamilyName)"

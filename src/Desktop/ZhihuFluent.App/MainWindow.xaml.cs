@@ -527,7 +527,9 @@ public sealed partial class MainWindow : Window
         {
             MaxHeight = 420,
             VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+            HorizontalScrollMode = ScrollMode.Disabled,
             HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+            ZoomMode = ZoomMode.Disabled,
             Content = _pinnerListHost
         };
         root.Children.Add(_pinnerScrollViewer);

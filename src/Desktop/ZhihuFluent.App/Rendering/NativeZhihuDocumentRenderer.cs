@@ -174,15 +174,69 @@ public sealed class NativeZhihuDocumentRenderer(
 
     private UIElement RenderMathBlock(MathBlock equation, RenderOptions options)
     {
-        var scroll = new ScrollViewer
-        {
-            Content = RenderMath(equation.Tex, equation.EquationSvgUrl, options.FontSize),
-            HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
-            VerticalScrollBarVisibility = ScrollBarVisibility.Disabled,
-            HorizontalAlignment = HorizontalAlignment.Center
-        };
+        var scroll = CreateHorizontalScrollViewer(RenderMath(equation.Tex, equation.EquationSvgUrl, options.FontSize));
+        scroll.HorizontalAlignment = HorizontalAlignment.Center;
         AutomationProperties.SetName(scroll, $"数学公式：{equation.Tex}");
         return scroll;
+    }
+
+    private ScrollViewer? _wheelPassthroughHost;
+    private double _wheelPassthroughTarget;
+    private long _wheelPassthroughTimestamp;
+
+    private ScrollViewer CreateHorizontalScrollViewer(UIElement content)
+    {
+        var scroll = new ScrollViewer
+        {
+            Content = content,
+            HorizontalScrollMode = ScrollMode.Auto,
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
+            VerticalScrollMode = ScrollMode.Disabled,
+            VerticalScrollBarVisibility = ScrollBarVisibility.Disabled,
+            IsVerticalRailEnabled = false,
+            ZoomMode = ZoomMode.Disabled
+        };
+
+        // Prevent nested horizontal ScrollViewers (code blocks, tables, equations) from
+        // intercepting the first vertical mouse-wheel notch when the cursor hovers over them.
+        content.PointerWheelChanged += (sender, args) =>
+        {
+            if (sender is not UIElement element) return;
+            var point = args.GetCurrentPoint(element);
+            if (point.Properties.IsHorizontalMouseWheel ||
+                args.KeyModifiers.HasFlag(Windows.System.VirtualKeyModifiers.Shift))
+                return;
+
+            var outer = FindOuterVerticalScrollViewer(scroll);
+            if (outer is null || outer.ScrollableHeight <= 0) return;
+
+            var delta = point.Properties.MouseWheelDelta;
+            if (delta == 0) return;
+
+            args.Handled = true;
+            var now = Environment.TickCount64;
+            var baseOffset = ReferenceEquals(outer, _wheelPassthroughHost) && now - _wheelPassthroughTimestamp < 250
+                ? _wheelPassthroughTarget
+                : outer.VerticalOffset;
+            _wheelPassthroughTarget = Math.Clamp(baseOffset - delta, 0, outer.ScrollableHeight);
+            _wheelPassthroughHost = outer;
+            _wheelPassthroughTimestamp = now;
+            outer.ChangeView(null, _wheelPassthroughTarget, null);
+        };
+
+        return scroll;
+    }
+
+    private static ScrollViewer? FindOuterVerticalScrollViewer(DependencyObject start)
+    {
+        var current = VisualTreeHelper.GetParent(start);
+        while (current is not null)
+        {
+            if (current is ScrollViewer viewer && viewer.VerticalScrollMode != ScrollMode.Disabled)
+                return viewer;
+            current = VisualTreeHelper.GetParent(current);
+        }
+        return null;
     }
 
     private UIElement RenderDivider(RenderOptions options)
@@ -1684,12 +1738,7 @@ public sealed class NativeZhihuDocumentRenderer(
             scrollContent = codeRich;
         }
 
-        var codeScroll = new ScrollViewer
-        {
-            HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
-            VerticalScrollBarVisibility = ScrollBarVisibility.Disabled,
-            Content = scrollContent
-        };
+        var codeScroll = CreateHorizontalScrollViewer(scrollContent);
         AutomationProperties.SetName(codeScroll, codeSummary);
         container.Children.Add(codeScroll);
 
@@ -2431,12 +2480,7 @@ public sealed class NativeZhihuDocumentRenderer(
         var tableName = $"表格，{rows.Length} 行 {columns} 列";
         AutomationProperties.SetName(grid, tableName);
 
-        var scrollViewer = new ScrollViewer
-        {
-            Content = grid,
-            HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
-            VerticalScrollBarVisibility = ScrollBarVisibility.Disabled
-        };
+        var scrollViewer = CreateHorizontalScrollViewer(grid);
         AutomationProperties.SetName(scrollViewer, tableName);
 
         var outerBorder = new Border

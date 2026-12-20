@@ -26,7 +26,10 @@
         <Grid x:Name="ReaderLayoutGrid" Grid.Row="1">
             <!-- Full-width ScrollViewer: Center Reading Column is ALWAYS mathematically locked dead-center -->
             <ScrollViewer x:Name="ReaderScroll"
+                          HorizontalScrollMode="Disabled"
                           HorizontalScrollBarVisibility="Disabled"
+                          VerticalScrollBarVisibility="Auto"
+                          ZoomMode="Disabled"
                           HorizontalContentAlignment="Stretch"
                           ViewChanged="ReaderScroll_ViewChanged">
                 <Grid x:Name="PaperOuterHost" Padding="20,14,20,56" VerticalAlignment="Top">
@@ -68,16 +71,13 @@
                                                        FontWeight="SemiBold"
                                                        Foreground="{ThemeResource TextFillColorTertiaryBrush}"
                                                        AutomationProperties.HeadingLevel="Level2" />
-                                            <ScrollViewer x:Name="QuestionDetailClip"
-                                                          MaxHeight="160"
-                                                          HorizontalScrollBarVisibility="Disabled"
-                                                          VerticalScrollBarVisibility="Hidden"
-                                                          VerticalScrollMode="Disabled"
-                                                          HorizontalContentAlignment="Stretch">
+                                            <Border x:Name="QuestionDetailClip"
+                                                    MaxHeight="160"
+                                                    SizeChanged="QuestionDetailClip_SizeChanged">
                                                 <StackPanel x:Name="QuestionDetailHost"
                                                             Spacing="8"
                                                             SizeChanged="QuestionDetailHost_SizeChanged" />
-                                            </ScrollViewer>
+                                            </Border>
                                             <Button x:Name="QuestionDetailToggleButton"
                                                     Style="{StaticResource FluentSubtleButtonStyle}"
                                                     HorizontalAlignment="Left"
@@ -288,11 +288,14 @@
                           HorizontalAlignment="Left"
                           VerticalAlignment="Stretch"
                           Margin="16,14,0,16"
+                          HorizontalScrollMode="Disabled"
                           HorizontalScrollBarVisibility="Disabled"
                           VerticalScrollBarVisibility="Auto"
+                          ZoomMode="Disabled"
                           HorizontalContentAlignment="Stretch"
                           Visibility="Collapsed">
-                <StackPanel x:Name="LeftSidebarStack" Spacing="14" Padding="0,0,2,16">
+                <StackPanel x:Name="LeftSidebarStack" Spacing="14" Padding="0,0,2,16"
+                            PointerWheelChanged="LeftSidebarStack_PointerWheelChanged">
                     <StackPanel x:Name="LeftSidebarQuestionHost" Spacing="14" />
                     <Border x:Name="ActiveAuthorCard"
                             Style="{StaticResource FluentCardStyle}"

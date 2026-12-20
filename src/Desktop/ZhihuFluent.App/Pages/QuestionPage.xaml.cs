@@ -1004,7 +1004,9 @@ public sealed partial class QuestionPage : Page
 
     private async void QuestionScroll_ViewChanged(object sender, ScrollViewerViewChangedEventArgs args)
     {
-        BackToTopButton.Visibility = QuestionScroll.VerticalOffset > 320 ? Visibility.Visible : Visibility.Collapsed;
+        var showTop = QuestionScroll.VerticalOffset > 320 ? Visibility.Visible : Visibility.Collapsed;
+        if (BackToTopButton.Visibility != showTop)
+            BackToTopButton.Visibility = showTop;
         if (QuestionScroll.ScrollableHeight > 0 &&
             QuestionScroll.VerticalOffset >= QuestionScroll.ScrollableHeight - 400 &&
             !_loading && !_isEnd && !_failed)

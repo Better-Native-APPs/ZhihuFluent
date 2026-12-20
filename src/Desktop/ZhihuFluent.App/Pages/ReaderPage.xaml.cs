@@ -103,6 +103,9 @@ public sealed partial class ReaderPage : Page
     private FrameworkElement? _authorHoverAnchor;
     private StreamCardEntry? _authorHoverEntry;
     private Flyout? _openAuthorFlyout;
+    private long _lastScrollTrackTick;
+    private bool _scrollTrackQueued;
+    private (long Timestamp, double Target)? _sidebarWheelScroll;
 
     private bool HasQuestionContext => !string.IsNullOrWhiteSpace(_questionId) && _request.Kind != ZhihuContentKind.Article;
     private bool CanUseInlineCommentsSidebar => ComputeFreeSideWidth(ActualWidth) >= 356;
@@ -252,6 +255,7 @@ public sealed partial class ReaderPage : Page
         QuestionDetailBox.Visibility = Visibility.Collapsed;
         QuestionDetailToggleButton.Visibility = Visibility.Collapsed;
         QuestionDetailClip.MaxHeight = 160;
+        UpdateQuestionDetailClip(QuestionDetailClip);
         QuestionStatsText.Visibility = Visibility.Collapsed;
         AnswerStreamHeader.Visibility = Visibility.Collapsed;
         ActiveAuthorCard.Visibility = Visibility.Collapsed;
@@ -1414,11 +1418,36 @@ public sealed partial class ReaderPage : Page
     private void UpdateQuestionDetailExpandState()
     {
         QuestionDetailClip.MaxHeight = _questionDetailExpanded ? double.PositiveInfinity : 160;
+        UpdateQuestionDetailClip(QuestionDetailClip);
         QuestionDetailToggleLabel.Text = _questionDetailExpanded ? "收起" : "展开全部";
         QuestionDetailToggleIcon.Symbol = _questionDetailExpanded ? FluentSymbol.ChevronUp : FluentSymbol.ChevronDown;
         AutomationProperties.SetName(QuestionDetailToggleButton, _questionDetailExpanded ? "收起问题描述" : "展开问题描述");
-        var isTall = QuestionDetailHost.ActualHeight > 164;
+        var isTall = QuestionDetailHost.ActualHeight > QuestionDetailClip.MaxHeight;
         QuestionDetailToggleButton.Visibility = isTall || _questionDetailExpanded ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private void QuestionDetailClip_SizeChanged(object sender, SizeChangedEventArgs args)
+    {
+        if (sender is Border clip)
+            UpdateQuestionDetailClip(clip);
+    }
+
+    private void UpdateQuestionDetailClip(Border clip)
+    {
+        if (_questionDetailExpanded)
+        {
+            clip.Clip = null;
+            return;
+        }
+
+        var width = clip.ActualWidth;
+        var height = clip.ActualHeight;
+        if (!double.IsFinite(width) || !double.IsFinite(height)) return;
+
+        clip.Clip = new RectangleGeometry
+        {
+            Rect = new Windows.Foundation.Rect(0, 0, Math.Max(0, width), Math.Max(0, height))
+        };
     }
 
     private void QuestionDetailHost_SizeChanged(object sender, SizeChangedEventArgs args)
@@ -2283,9 +2312,56 @@ public sealed partial class ReaderPage : Page
             CopyLink(url);
     }
 
+    private void LeftSidebarStack_PointerWheelChanged(object sender, PointerRoutedEventArgs args)
+    {
+        if (sender is not StackPanel panel || LeftSidebarScroll is not { } sidebar || ReaderScroll is not { } mainScroll)
+            return;
+
+        var wheel = args.GetCurrentPoint(panel).Properties;
+        var delta = wheel.MouseWheelDelta;
+        if (delta == 0 || wheel.IsHorizontalMouseWheel || args.KeyModifiers.HasFlag(VirtualKeyModifiers.Shift))
+            return;
+
+        var sidebarHeight = sidebar.ScrollableHeight;
+        var sidebarOffset = sidebar.VerticalOffset;
+        var mainHeight = mainScroll.ScrollableHeight;
+        if (!double.IsFinite(sidebarHeight) || !double.IsFinite(sidebarOffset) ||
+            !double.IsFinite(mainHeight) || mainHeight <= 0)
+            return;
+
+        var sidebarCanScroll = sidebarHeight > 0 &&
+            (delta < 0 ? sidebarOffset < sidebarHeight - 0.5 : sidebarOffset > 0.5);
+        if (sidebarCanScroll) return;
+
+        // Accumulate from the animation target while wheel notches arrive in quick succession.
+        var now = Environment.TickCount64;
+        var baseOffset = _sidebarWheelScroll is { } previous && now - previous.Timestamp < 250
+            ? previous.Target
+            : mainScroll.VerticalOffset;
+        if (!double.IsFinite(baseOffset)) return;
+
+        args.Handled = true;
+        var target = Math.Clamp(baseOffset - delta, 0, mainHeight);
+        _sidebarWheelScroll = (now, target);
+        mainScroll.ChangeView(null, target, null);
+    }
+
     private async void ReaderScroll_ViewChanged(object sender, ScrollViewerViewChangedEventArgs args)
     {
-        UpdateActiveEntryAndDockAuthorOnScroll();
+        var now = Environment.TickCount64;
+        if (!args.IsIntermediate || now - _lastScrollTrackTick >= 96)
+        {
+            _lastScrollTrackTick = now;
+            if (!_scrollTrackQueued)
+            {
+                _scrollTrackQueued = true;
+                DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
+                {
+                    _scrollTrackQueued = false;
+                    if (_loaded) UpdateActiveEntryAndDockAuthorOnScroll();
+                });
+            }
+        }
         if (_request.Kind != ZhihuContentKind.Article &&
             !_answersLoading && !_answersIsEnd &&
             ReaderScroll.ScrollableHeight > 0 &&

@@ -52,6 +52,7 @@ public sealed partial class FeedPage : Page
     private bool _historySubscribed;
     private Storyboard? _commentsStoryboard;
     private Control? _commentsPreviousFocus;
+    private (long Timestamp, double Target)? _sidebarWheelScroll;
 
     public bool IsSearchMode => _request.Kind == "search";
 
@@ -1252,9 +1253,45 @@ public sealed partial class FeedPage : Page
         args.Handled = true;
     }
 
+    private void RightSidebarStack_PointerWheelChanged(object sender, PointerRoutedEventArgs args)
+    {
+        if (sender is not StackPanel panel || RightSidebarHost is not { } sidebar || FeedScroll is not { } mainScroll)
+            return;
+
+        var wheel = args.GetCurrentPoint(panel).Properties;
+        var delta = wheel.MouseWheelDelta;
+        if (delta == 0 || wheel.IsHorizontalMouseWheel || args.KeyModifiers.HasFlag(VirtualKeyModifiers.Shift))
+            return;
+
+        var sidebarHeight = sidebar.ScrollableHeight;
+        var sidebarOffset = sidebar.VerticalOffset;
+        var mainHeight = mainScroll.ScrollableHeight;
+        if (!double.IsFinite(sidebarHeight) || !double.IsFinite(sidebarOffset) ||
+            !double.IsFinite(mainHeight) || mainHeight <= 0)
+            return;
+
+        var sidebarCanScroll = sidebarHeight > 0 &&
+            (delta < 0 ? sidebarOffset < sidebarHeight - 0.5 : sidebarOffset > 0.5);
+        if (sidebarCanScroll) return;
+
+        // Accumulate from the animation target while wheel notches arrive in quick succession.
+        var now = Environment.TickCount64;
+        var baseOffset = _sidebarWheelScroll is { } previous && now - previous.Timestamp < 250
+            ? previous.Target
+            : mainScroll.VerticalOffset;
+        if (!double.IsFinite(baseOffset)) return;
+
+        args.Handled = true;
+        var target = Math.Clamp(baseOffset - delta, 0, mainHeight);
+        _sidebarWheelScroll = (now, target);
+        mainScroll.ChangeView(null, target, null);
+    }
+
     private async void FeedScroll_ViewChanged(object sender, ScrollViewerViewChangedEventArgs args)
     {
-        BackToTopButton.Visibility = FeedScroll.VerticalOffset > 320 ? Visibility.Visible : Visibility.Collapsed;
+        var showTop = FeedScroll.VerticalOffset > 320 ? Visibility.Visible : Visibility.Collapsed;
+        if (BackToTopButton.Visibility != showTop)
+            BackToTopButton.Visibility = showTop;
         if (FeedScroll.ScrollableHeight > 0 &&
             FeedScroll.VerticalOffset >= FeedScroll.ScrollableHeight - 400 &&
             !_feedLoading && !_feedIsEnd && !_feedFailed)

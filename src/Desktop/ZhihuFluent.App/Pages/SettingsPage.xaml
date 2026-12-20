@@ -6,7 +6,7 @@
     xmlns:icons="using:FluentIcons.WinUI"
     AutomationProperties.AutomationId="Page_Settings"
     AutomationProperties.Name="设置">
-    <ScrollViewer HorizontalScrollBarVisibility="Disabled" HorizontalContentAlignment="Stretch">
+    <ScrollViewer HorizontalScrollMode="Disabled" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto" ZoomMode="Disabled" HorizontalContentAlignment="Stretch">
         <Grid Padding="28,20,28,48">
             <StackPanel Spacing="6" MaxWidth="1080" HorizontalAlignment="Stretch">
                 <TextBlock Text="设置" Style="{StaticResource TitleTextBlockStyle}" Margin="0,0,0,12" AutomationProperties.HeadingLevel="Level1" />

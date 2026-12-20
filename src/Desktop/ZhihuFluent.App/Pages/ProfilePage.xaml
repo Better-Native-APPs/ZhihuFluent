@@ -6,7 +6,10 @@
     AutomationProperties.AutomationId="Page_Profile"
     AutomationProperties.Name="个人主页">
     <ScrollViewer x:Name="ProfileScroll"
+                  HorizontalScrollMode="Disabled"
                   HorizontalScrollBarVisibility="Disabled"
+                  VerticalScrollBarVisibility="Auto"
+                  ZoomMode="Disabled"
                   HorizontalContentAlignment="Stretch"
                   ViewChanged="ProfileScroll_ViewChanged">
         <Grid MaxWidth="1120" Padding="28,20,28,48" HorizontalAlignment="Stretch">
