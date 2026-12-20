@@ -258,9 +258,21 @@ if ($LASTEXITCODE -ne 0) { throw "makeappx pack failed ($LASTEXITCODE)." }
 
 $cerPath = Join-Path $out 'BetterNativeAPPs.cer'
 if (-not $Unsigned) {
-    Write-Host "Signing MSIX with $($cert.Subject)..."
-    & $signTool sign /fd SHA256 /sha1 $cert.Thumbprint /s My $msixPath
-    if ($LASTEXITCODE -ne 0) { throw "signtool sign failed ($LASTEXITCODE)." }
+    Write-Host "Signing MSIX with $($cert.Subject) (RFC3161 timestamped)..."
+    $signed = $false
+    foreach ($tsa in @('http://timestamp.digicert.com', 'http://timestamp.sectigo.com')) {
+        & $signTool sign /fd SHA256 /td SHA256 /tr $tsa /sha1 $cert.Thumbprint /s My $msixPath
+        if ($LASTEXITCODE -eq 0) {
+            $signed = $true
+            break
+        }
+        Write-Warning "Timestamp server $tsa failed ($LASTEXITCODE); trying next..."
+    }
+    if (-not $signed) {
+        Write-Warning 'All timestamp servers failed; falling back to non-timestamped SHA-256 signature.'
+        & $signTool sign /fd SHA256 /sha1 $cert.Thumbprint /s My $msixPath
+        if ($LASTEXITCODE -ne 0) { throw "signtool sign failed ($LASTEXITCODE)." }
+    }
     Export-Certificate -Cert $cert -FilePath $cerPath -Type CERT -Force | Out-Null
     Write-Host "Built & signed MSIX: $msixPath"
     Write-Host "Exported public cert: $cerPath"
