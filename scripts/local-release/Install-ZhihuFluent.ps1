@@ -95,7 +95,7 @@ try {
         exit 1
     }
 
-    $depPaths = New-Object System.Collections.Generic.List[string]
+    $neededDeps = New-Object System.Collections.Generic.List[string]
     foreach ($dep in @($meta.dependencies)) {
         $depFull = Join-Path $root ([string]$dep.relativePath)
         if (-not (Test-Path -LiteralPath $depFull -PathType Leaf)) {
@@ -106,7 +106,13 @@ try {
             Write-Fail "离线框架依赖 SHA-256 校验失败: $($dep.relativePath)"
             exit 1
         }
-        $depPaths.Add($depFull)
+        $already = @(Get-AppxPackage -Name ([string]$dep.name) -ErrorAction SilentlyContinue | Where-Object {
+            ([string]$_.Architecture) -ieq ([string]$dep.architecture) -and
+            ([version]$_.Version) -ge ([version]([string]$dep.version))
+        })
+        if ($already.Count -eq 0) {
+            $neededDeps.Add($depFull)
+        }
     }
     Write-Ok "完整性校验通过。待安装版本：ZhihuFluent $($meta.package.version)（发布者：$($meta.package.publisher)）"
 
@@ -151,8 +157,8 @@ try {
         }
     }
 
-    if ($depPaths.Count -gt 0) {
-        Add-AppxPackage -Path $pkgPath -DependencyPath $depPaths.ToArray() -ForceApplicationShutdown -ErrorAction Stop
+    if ($neededDeps.Count -gt 0) {
+        Add-AppxPackage -Path $pkgPath -DependencyPath $neededDeps.ToArray() -ForceApplicationShutdown -ErrorAction Stop
     } else {
         Add-AppxPackage -Path $pkgPath -ForceApplicationShutdown -ErrorAction Stop
     }
